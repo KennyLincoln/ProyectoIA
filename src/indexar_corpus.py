@@ -17,7 +17,9 @@ except ImportError:
 import json
 import logging
 import os
+import re
 import shutil
+import stat
 import time
 from pathlib import Path
 
@@ -38,6 +40,7 @@ CARPETA_VECTORSTORE = RAIZ / os.getenv("VECTORSTORE_DIR", "vectorstore")
 MODELO_EMBEDDINGS = os.getenv("EMBEDDING_MODEL", "models/gemini-embedding-001")
 CHUNK_SIZE = 300
 CHUNK_OVERLAP = 40
+LARGO_MINIMO_CHUNK = 60  # un chunk más corto (por ejemplo, solo un título) no aporta evidencia
 
 # Metadatos de cada documento autorizado: título, enlace oficial e idioma.
 METADATOS: dict[str, dict[str, str]] = {
@@ -79,6 +82,17 @@ def cargar_clave_api() -> str:
     return clave
 
 
+def limpiar_markdown(texto: str) -> str:
+    """Quita la línea 'Fuente:' (ya va en los metadatos) y pega cada título a su párrafo.
+
+    Así el splitter no deja títulos sueltos como chunks sin contenido.
+    """
+    lineas = [l for l in texto.splitlines() if not l.startswith("Fuente:")]
+    limpio = "\n".join(lineas)
+    limpio = re.sub(r"^(#{1,6} .+)\n\s*\n", r"\1\n", limpio, flags=re.MULTILINE)
+    return re.sub(r"\n{3,}", "\n\n", limpio).strip()
+
+
 def cargar_documentos(carpeta: Path = CARPETA_CORPUS) -> list[Document]:
     """Lee los 5 archivos Markdown y les asigna fuente, título, url e idioma."""
     documentos: list[Document] = []
@@ -87,16 +101,20 @@ def cargar_documentos(carpeta: Path = CARPETA_CORPUS) -> list[Document]:
         if not ruta.exists():
             raise FileNotFoundError(f"No se encontró el documento del corpus: {ruta}")
         documentos.append(Document(
-            page_content=ruta.read_text(encoding="utf-8"),
+            page_content=limpiar_markdown(ruta.read_text(encoding="utf-8")),
             metadata={"fuente": nombre, **meta},
         ))
     return documentos
 
 
 def dividir_en_chunks(documentos: list[Document]) -> list[Document]:
-    """Divide los textos en chunks de 300 caracteres con 40 de solapamiento."""
+    """Divide los textos en chunks de 300 caracteres con 40 de solapamiento.
+
+    Descarta los trozos muy cortos (títulos o restos de frase) que no sirven como evidencia.
+    """
     splitter = RecursiveCharacterTextSplitter(chunk_size=CHUNK_SIZE, chunk_overlap=CHUNK_OVERLAP)
-    return splitter.split_documents(documentos)
+    chunks = splitter.split_documents(documentos)
+    return [c for c in chunks if len(c.page_content) >= LARGO_MINIMO_CHUNK]
 
 
 def generar_ids(chunks: list[Document]) -> list[str]:
@@ -111,12 +129,43 @@ def crear_embeddings(clave: str) -> Embeddings:
     return GoogleGenerativeAIEmbeddings(model=MODELO_EMBEDDINGS, google_api_key=clave)
 
 
-def reiniciar_vectorstore(carpeta: Path = CARPETA_VECTORSTORE) -> bool:
-    """Borra la carpeta vectorstore/ si existe, para no duplicar datos al reindexar."""
-    if carpeta.exists():
-        shutil.rmtree(carpeta)
-        return True
-    return False
+def _quitar_solo_lectura(funcion, ruta, _error) -> None:
+    """Windows/OneDrive: si un archivo quedó de solo lectura, le quita esa marca y reintenta."""
+    os.chmod(ruta, stat.S_IWRITE)
+    funcion(ruta)
+
+
+def _vaciar_coleccion(carpeta: Path) -> None:
+    """Plan B: si la carpeta no se puede borrar, vacía la colección por dentro de Chroma."""
+    Chroma(persist_directory=str(carpeta)).delete_collection()
+
+
+def reiniciar_vectorstore(carpeta: Path = CARPETA_VECTORSTORE, intentos: int = 3,
+                          espera: float = 1.0) -> bool:
+    """Borra vectorstore/ antes de reindexar para no duplicar chunks.
+
+    En Windows (sobre todo dentro de OneDrive) una carpeta puede quedar bloqueada un
+    momento: se reintenta, y si sigue bloqueada se vacía la colección en vez de borrarla.
+    """
+    if not carpeta.exists():
+        return False
+    for intento in range(1, intentos + 1):
+        try:
+            shutil.rmtree(carpeta, onexc=_quitar_solo_lectura)
+            return True
+        except PermissionError as error:
+            if intento < intentos:
+                time.sleep(espera)
+                continue
+            logger.warning("No se pudo borrar %s (%s). Se vaciará la colección.", carpeta, error)
+    try:
+        _vaciar_coleccion(carpeta)
+    except Exception as error:
+        raise PermissionError(
+            f"No se pudo limpiar '{carpeta.name}/'. Cierra otras terminales o programas de "
+            "Python que la estén usando, pausa la sincronización de OneDrive y vuelve a intentar."
+        ) from error
+    return True
 
 
 def indexar(chunks: list[Document], ids: list[str], embeddings: Embeddings,

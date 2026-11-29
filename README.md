@@ -211,6 +211,18 @@ python -m pytest tests/test_indexar_corpus.py -v   # pruebas sin API
 
 La carpeta `vectorstore/` se genera al ejecutar y está en `.gitignore`. `pysqlite3-binary` solo se instala en Linux; en Windows no hace falta.
 
+### Preguntar al RAG con fuentes citadas (Bloque 26)
+
+`src/recuperacion.py` se reconecta a `vectorstore/` sin re-indexar, busca los 3 fragmentos más parecidos y pide a Gemini una respuesta que cite cada fuente entre corchetes, por ejemplo `[doc03_donaciones.md]`. Devuelve un diccionario con `pregunta`, `respuesta`, `fuentes` (fuente, título y url) y `estado`. Si no hay evidencia, si Gemini no cita o si cita una fuente que no se recuperó, el estado es `insufficient_context` y la respuesta es: "No tengo información suficiente en las fuentes autorizadas de WATERisLIFE para responder a esta consulta."
+
+Windows PowerShell, con el venv activo y después de haber ejecutado `python src/indexar_corpus.py`:
+
+```powershell
+python -m pytest tests/test_recuperacion.py -v                 # pruebas sin API
+python src/recuperacion.py                                     # 2 preguntas de ejemplo (usa API)
+python src/recuperacion.py "¿Cómo puedo donar a WATERisLIFE?"  # tu propia pregunta
+```
+
 ## Estructura de carpetas y archivos
 
 | Archivo o carpeta | Para qué sirve |

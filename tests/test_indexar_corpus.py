@@ -21,6 +21,14 @@ def test_chunks_respetan_tamano_y_conservan_metadatos():
     assert all("url" in c.metadata for c in chunks)
 
 
+def test_no_quedan_titulos_sueltos_ni_linea_fuente():
+    chunks = ic.dividir_en_chunks(ic.cargar_documentos())
+    assert all(len(c.page_content) >= ic.LARGO_MINIMO_CHUNK for c in chunks)
+    assert not any("Fuente:" in c.page_content for c in chunks)
+    assert any("filtración" in c.page_content and c.metadata["fuente"] == "doc02_proyectos_agua.md"
+               for c in chunks)
+
+
 def test_ids_son_unicos():
     ids = ic.generar_ids(ic.dividir_en_chunks(ic.cargar_documentos()))
     assert ids[0] == "doc_0"
@@ -50,3 +58,20 @@ def test_reiniciar_borra_la_carpeta(tmp_path):
     assert ic.reiniciar_vectorstore(carpeta) is True
     assert not carpeta.exists()
     assert ic.reiniciar_vectorstore(carpeta) is False
+
+
+def test_reiniciar_bloqueado_vacia_la_coleccion(tmp_path, monkeypatch):
+    """Simula la carpeta bloqueada de Windows: no se borra, pero queda sin chunks duplicados."""
+    carpeta = tmp_path / "vectorstore"
+    embeddings = DeterministicFakeEmbedding(size=32)
+    chunks = ic.dividir_en_chunks(ic.cargar_documentos())
+    ids = ic.generar_ids(chunks)
+    ic.indexar(chunks, ids, embeddings, carpeta)
+
+    def bloqueado(*args, **kwargs):
+        raise PermissionError("[WinError 5] Acceso denegado")
+
+    monkeypatch.setattr(ic.shutil, "rmtree", bloqueado)
+    assert ic.reiniciar_vectorstore(carpeta, espera=0) is True
+    ic.indexar(chunks, ids, embeddings, carpeta)
+    assert ic.verificar_persistencia(embeddings, carpeta) == len(chunks)
