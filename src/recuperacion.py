@@ -10,12 +10,10 @@ Uso (desde la carpeta raíz del proyecto, con el venv activo):
 """
 
 import json
-import logging
 import os
 import re
 import sys
 import time
-import uuid
 from pathlib import Path
 from typing import Any, Literal
 
@@ -26,8 +24,8 @@ from pydantic import BaseModel
 
 from clients.reintentos import con_reintento
 from indexar_corpus import CARPETA_VECTORSTORE, cargar_clave_api, crear_embeddings
-
-logger = logging.getLogger("waterislife.recuperacion")
+from logger import clasificar_error, iniciar_traza, log_evento
+from seguridad import MENSAJE_BLOQUEO, filtrar_fragmentos, sanitizar_entrada
 
 # gemini-1.5-flash ya no existe; usamos el modelo vigente del proyecto.
 MODELO_LLM = os.getenv("LLM_MODEL") or os.getenv("GEMINI_MODEL") or "gemini-3.5-flash-lite"
@@ -73,7 +71,7 @@ class RespuestaConsulta(BaseModel):
     pregunta: str
     respuesta: str
     fuentes: list[Fuente]
-    estado: Literal["grounded", "insufficient_context"]
+    estado: Literal["grounded", "insufficient_context", "bloqueado"]
 
 
 def cargar_vectorstore(embeddings: Embeddings | None = None,
@@ -138,16 +136,42 @@ def crear_modelo() -> Any:
 
 def responder_consulta(pregunta: str, k: int = 3, store: Chroma | None = None,
                        modelo: Any | None = None) -> dict:
-    """Flujo completo: buscar -> prompt -> Gemini -> validar citas -> dict estructurado."""
-    trace_id = uuid.uuid4().hex[:12]
+    """Flujo completo: filtro de seguridad -> buscar -> prompt -> Gemini -> validar citas.
+
+    Todos los eventos de la consulta comparten un trace_id (Bloque 31): consulta_recibida,
+    documentos_recuperados, consumo_llm y, si algo falla, error_capturado.
+    """
+    iniciar_traza()
+    log_evento("INFO", "consulta_recibida", k=k, largo_pregunta=len(pregunta or ""))
+    try:
+        return _responder(pregunta, k, store, modelo)
+    except Exception as error:
+        log_evento("ERROR", "error_capturado", **clasificar_error(error))
+        raise
+
+
+def _responder(pregunta: str, k: int, store: Chroma | None, modelo: Any | None) -> dict:
+    """Cuerpo de responder_consulta; separado para capturar y clasificar cualquier error."""
+    _, segura = sanitizar_entrada(pregunta)
+    if not segura:
+        # Se corta antes de buscar o llamar a Gemini: un ataque no gasta tokens.
+        bloqueada = RespuestaConsulta(pregunta=pregunta, respuesta=MENSAJE_BLOQUEO,
+                                      fuentes=[], estado="bloqueado")
+        _registrar(bloqueada, None, None, None)
+        return bloqueada.model_dump()
+
     inicio = time.perf_counter()
     docs = buscar_contexto(pregunta, k=k, store=store)
     latencia_busqueda = round((time.perf_counter() - inicio) * 1000, 1)
+    docs, descartados = filtrar_fragmentos(docs)
+    log_evento("INFO", "documentos_recuperados", k=k, cantidad=len(docs),
+               fuentes=[d.metadata.get("fuente") for d in docs], descartados=descartados,
+               latencia_busqueda_ms=latencia_busqueda)
 
     sin_contexto = RespuestaConsulta(pregunta=pregunta, respuesta=MENSAJE_SIN_CONTEXTO,
                                      fuentes=[], estado="insufficient_context")
     if not docs:
-        _registrar(trace_id, sin_contexto, latencia_busqueda, None, None)
+        _registrar(sin_contexto, latencia_busqueda, None, None)
         return sin_contexto.model_dump()
 
     prompt = construir_prompt_dinamico(pregunta, docs)
@@ -168,24 +192,22 @@ def responder_consulta(pregunta: str, k: int = 3, store: Chroma | None = None,
     else:
         resultado = RespuestaConsulta(pregunta=pregunta, respuesta=texto, estado="grounded",
                                       fuentes=[f for f in fuentes if f.fuente in citadas])
-    _registrar(trace_id, resultado, latencia_busqueda, latencia_llm, uso)
+    _registrar(resultado, latencia_busqueda, latencia_llm, uso)
     return resultado.model_dump()
 
 
-def _registrar(trace_id: str, resultado: RespuestaConsulta, latencia_busqueda: float,
+def _registrar(resultado: RespuestaConsulta, latencia_busqueda: float | None,
                latencia_llm: float | None, uso: dict | None) -> None:
-    """Log JSON de la consulta: latencia, tokens y costo estimado. No guarda la pregunta."""
+    """Evento consumo_llm: estado, latencias, tokens y costo estimado. No guarda la pregunta."""
     entrada = (uso or {}).get("input_tokens")
     salida = (uso or {}).get("output_tokens")
     costo = None
     if entrada is not None and salida is not None:
         costo = round(entrada / 1e6 * PRECIO_ENTRADA_1M + salida / 1e6 * PRECIO_SALIDA_1M, 8)
-    logger.info(json.dumps({
-        "evento": "consulta_rag", "trace_id": trace_id, "modelo": MODELO_LLM,
-        "estado": resultado.estado, "fuentes": [f.fuente for f in resultado.fuentes],
-        "latencia_busqueda_ms": latencia_busqueda, "latencia_llm_ms": latencia_llm,
-        "tokens_entrada": entrada, "tokens_salida": salida, "costo_usd_estimado": costo,
-    }, ensure_ascii=False))
+    log_evento("INFO", "consumo_llm", modelo=MODELO_LLM, estado=resultado.estado,
+               fuentes=[f.fuente for f in resultado.fuentes],
+               latencia_busqueda_ms=latencia_busqueda, latencia_llm_ms=latencia_llm,
+               tokens_entrada=entrada, tokens_salida=salida, costo_usd_estimado=costo)
 
 
 def ver_fragmentos(pregunta: str, k: int = 3, store: Chroma | None = None) -> None:
@@ -198,7 +220,6 @@ def ver_fragmentos(pregunta: str, k: int = 3, store: Chroma | None = None) -> No
 
 def main() -> None:
     """Prueba manual: una pregunta del corpus y otra fuera del corpus (o la que pases)."""
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
     if sys.argv[1:2] == ["--ver-fragmentos"]:
         ver_fragmentos(" ".join(sys.argv[2:]) or "¿Qué proyectos de filtración tiene WATERisLIFE?")
         return
