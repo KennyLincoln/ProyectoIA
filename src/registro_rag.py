@@ -1,163 +1,152 @@
-import time #Latencia
-import json #Registrar en jsonl la info
-from contextlib import contextmanager #administrador de contexto: ejecuta antes, durante y después de hacerse una acción
+"""Bloque 28: registra la latencia por etapa, los tokens y el costo del flujo RAG de WATERisLIFE.
+
+Cada consulta mide 3 etapas por separado (embed_query, busqueda_vectorial y generacion)
+con time.perf_counter() y se agrega como una línea JSON a registros_latencia_costo.jsonl.
+
+Uso (desde la carpeta raíz del proyecto, con el venv activo):
+    python src/registro_rag.py
+"""
+
+import json
+import time
+import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
-from dotenv import load_dotenv
-from langchain_google_genai import ChatGoogleGenerativeAI #Modelo para instanciar gemini
+from pathlib import Path
+from typing import Any, Iterator
 
-from rag_indexer import cargar_vectorstore, formatear_contexto 
+from langchain_chroma import Chroma
 
-load_dotenv()
+from clients.reintentos import con_reintento
+from recuperacion import (
+    MENSAJE_SIN_CONTEXTO,
+    MODELO_LLM,
+    PRECIO_ENTRADA_1M,
+    PRECIO_SALIDA_1M,
+    cargar_vectorstore,
+    citas_en_respuesta,
+    construir_prompt_dinamico,
+    crear_modelo,
+    extraer_fuentes,
+)
 
-#Plantilla que me obligue a usar SOLO el contexto recuperado y también a citar [1], [2]
-PROMPT_TEMPLATE = """Responde la pregunta usando SOLO el contexto de abajo. Cita la \
-fuente de cada afirmacion con su numero entre corchetes, como [1]. Si el contexto no \
-alcanza para responder, dilo explicitamente en vez de inventar.
+RAIZ = Path(__file__).resolve().parents[1]
+RUTA_JSONL = RAIZ / "registros_latencia_costo.jsonl"
+ETAPAS = ("embed_query", "busqueda_vectorial", "generacion")
 
-Contexto:
-{contexto}
 
-Pregunta: {pregunta}
+@contextmanager
+def medir(tiempos: dict[str, float], etapa: str) -> Iterator[None]:
+    """Cronómetro de una etapa: guarda en tiempos[etapa] los milisegundos que tardó."""
+    inicio = time.perf_counter()
+    try:
+        yield
+    finally:
+        tiempos[etapa] = round((time.perf_counter() - inicio) * 1000, 1)
 
-Respuesta:
 
-""" #contexto = el resultado de la búsqueda de vs, formateado con formatear_contexto, pregunta = la consulta del usuario final
+def calcular_costo(input_tokens: int | None, output_tokens: int | None) -> float | None:
+    """Costo estimado en USD con los precios de referencia de clase (sin tokens: None)."""
+    if input_tokens is None or output_tokens is None:
+        return None
+    return round(input_tokens / 1e6 * PRECIO_ENTRADA_1M + output_tokens / 1e6 * PRECIO_SALIDA_1M, 8)
 
-def aprox_tokens(texto: str) -> int:
-    return len(texto) // 4
 
-#Latencia
-@contextmanager #Administrador de contexto
-def medir(tiempos: dict, etapa: str):
-    """
-    Cronometrar bloques de código (sin "ensuciar" la lógica)
-    Uso:
-        with medir(tiempos, "nombre_etapa"): #ej: "embedding_y_consulta"
-            #Codigo que quiero medir
-            retriever = vs.as_retriever....
-            chunks = ....
-    """
-    #1.- ANTES del bloque with
-    inicio = time.perf_counter() #empiezo a contar el tiempo
+def guardar_jsonl(registro: dict, ruta_jsonl: Path | str = RUTA_JSONL) -> None:
+    """Agrega el registro como una sola línea al final del archivo (modo 'a', no borra nada)."""
+    with open(ruta_jsonl, "a", encoding="utf-8") as archivo:
+        archivo.write(json.dumps(registro, ensure_ascii=False) + "\n")
 
-    #2.- PAUSA (yield): le cede el control al código que puse en el bloque de código dentro del with
-    yield
 
-    #3.- DESPUÉS del bloque with: cuando el código termina, vuelvo aquí y detengo el tiempo
-    tiempos[etapa] = time.perf_counter() - inicio #Tiempo total en el que se ejecutó esa etapa/tarea
-
-#Calculo de costos (tokens_entrada, tokens_salida, tarifa_entrada, tarifa_salida)
-def calcular_costo(tokens_entrada: int, tokens_salida: int, tarifa_entrada_x1M: float = .3, tarifa_salida_x1M: float = 2.5) -> float:
-    """
-    Calcula el costo monetario real de la consulta con contexto de mi RAG
-    """
-    costo_entrada = (tokens_entrada / 1000000) * tarifa_entrada_x1M
-    costo_salida = (tokens_salida / 1000000) * tarifa_salida_x1M
-
-    return round(costo_entrada + costo_salida, 6)
-
-#Registrar consulta
-def registrar_consulta(vectorstore, pregunta: str, k: int = 3) -> dict:
-    """
-    Ejecutar de punta a punta el proceso completo con RAG. (Recuperación + Prompt con contexto + Generación con Gemini),
-    Medir la latencia de cada etapa y extraer los tokens consumidos (reales) y el costo de esto
-    """
-    tiempos = {} #Es donde voy a almacenar la latencia de cada etapa
-
-    chat_model = ChatGoogleGenerativeAI(model="gemini-3.5-flash-lite")
-    
-    #Etapa 1: Embed y la busqueda vectorial (Consulta a mi VS) - Acción Local
-    with medir(tiempos, "embed_y_busqueda"):
-        retriever = vectorstore.as_retriever(search_kwargs={"k": k})
-        chunks = retriever.invoke(pregunta) #busqueda vectorial con Chroma
-
-    #Etapa 2: Armado del prompt (agregando el contexto/chunks formateados) - Acción Local
-    with medir(tiempos, "armado_prompt"):
-        contexto, citas = formatear_contexto(chunks)
-        prompt = PROMPT_TEMPLATE.format(contexto=contexto, pregunta=pregunta)
-
-    #Etapa 3: Generación de la respuesta con Gemini
-    with medir(tiempos, "generacion"):
-        respuesta = chat_model.invoke(prompt)
-    
-    #respuesta tiene usage_metadata -> tokens se gastaron. 
-    #respuesta["usage_metadata"]["input_tokens"], respuesta["usage_metadata"]["output_tokens"]
-    tokens_reales = dict(respuesta.usage_metadata) if respuesta.usage_metadata else None
-
-    costo_usd = None
-
-    if tokens_reales:
-        costo_usd = calcular_costo(
-            tokens_entrada = tokens_reales.get("input_tokens", 0),
-            tokens_salida = tokens_reales.get("output_tokens", 0), #output_tokens YA INCLUYE tokens de razonamiento
-            tarifa_entrada_x1M = .3,
-            tarifa_salida_x1M = 2.5
-        )
-    
-    #Factor crecimiento: comparación de cuánto creció el texto de entrada vs la pregunta solita
-    factor_crecimiento = round(len(prompt) / len(pregunta), 1)
-
-    #Construir el diccionario con toda la info que obtuvimos
-    registro = {
+def registrar_consulta(pregunta: str, k: int = 3, ruta_jsonl: Path | str = RUTA_JSONL,
+                       store: Chroma | None = None, modelo: Any | None = None) -> dict:
+    """Ejecuta el flujo RAG midiendo cada etapa y guarda el registro en JSON Lines."""
+    if not pregunta or not pregunta.strip():
+        raise ValueError("La pregunta no puede estar vacía.")
+    registro: dict[str, Any] = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
+        "trace_id": uuid.uuid4().hex[:12],
         "pregunta": pregunta,
         "k": k,
-        "respuesta_generada": respuesta.content,
-        "citas_disponibles": citas,
-        "tiempo_ms": {etapa: round(seg * 1000, 2) for etapa, seg in tiempos.items()},
-        "tiempo_total_ms": round(sum(tiempos.values()) * 1000, 2),
-        "factor_crecimiento": f"{factor_crecimiento}x",
-        "tokens": tokens_reales,
-        "costo_estimado_usd": f"{costo_usd:.6f}"
+        "modelo": MODELO_LLM,
     }
+    store = store or cargar_vectorstore()
+    modelo = modelo or crear_modelo()
+    tiempos: dict[str, float] = {}
 
+    # Etapa 1: convertir la pregunta en vector (llamada a la API de embeddings).
+    with medir(tiempos, "embed_query"):
+        vector = con_reintento(lambda: store.embeddings.embed_query(pregunta))
+
+    # Etapa 2: búsqueda local en Chroma con ese vector (no vuelve a llamar a la API).
+    with medir(tiempos, "busqueda_vectorial"):
+        docs = store.similarity_search_by_vector(vector, k=k)
+
+    # Etapa 3: Gemini redacta la respuesta con el contexto recuperado.
+    prompt = construir_prompt_dinamico(pregunta, docs)
+    with medir(tiempos, "generacion"):
+        mensaje = con_reintento(lambda: modelo.invoke(prompt))
+
+    uso = getattr(mensaje, "usage_metadata", None) or {}
+    texto = (mensaje.text if hasattr(mensaje, "text") else str(mensaje.content)).strip()
+    citadas = citas_en_respuesta(texto)
+    validas = {f.fuente for f in extraer_fuentes(docs)}
+    grounded = bool(citadas) and citadas <= validas and MENSAJE_SIN_CONTEXTO not in texto
+
+    registro.update({
+        "tiempos_ms": tiempos,
+        "tiempo_total_ms": round(sum(tiempos.values()), 1),
+        "etapa_mas_lenta": max(tiempos, key=tiempos.get),
+        "tokens": {
+            "input_tokens": uso.get("input_tokens"),
+            "output_tokens": uso.get("output_tokens"),
+            "total_tokens": uso.get("total_tokens"),
+        },
+        "costo_usd_estimado": calcular_costo(uso.get("input_tokens"), uso.get("output_tokens")),
+        "chunks_recuperados": [d.id for d in docs],
+        "estado": "grounded" if grounded else "insufficient_context",
+    })
+    guardar_jsonl(registro, ruta_jsonl)
     return registro
 
-def guardar_registro_jsonl(registro: dict, ruta_archivo: str = "registro_latencia_costo_rag.jsonl"):
-    """
-    Guarda cada corrida/registro generado y lo agrega a un json
-    """
-    with open(ruta_archivo, "a", encoding="utf-8") as f: #agrego al final del archivo
-        f.write(json.dumps(registro, ensure_ascii=False)+"\n")
-    
-    print(f"Registro guardado en {ruta_archivo}")
+
+def imprimir_resumen(registros: list[dict]) -> None:
+    """Tabla de tiempos y tokens por consulta, y verificación del cuello de botella."""
+    print(f"\n{'k':>2} | {'embed':>7} | {'búsqueda':>8} | {'generación':>10} | "
+          f"{'in_tok':>6} | {'out_tok':>7} | pregunta")
+    print("-" * 80)
+    for r in registros:
+        t, tok = r["tiempos_ms"], r["tokens"]
+        print(f"{r['k']:>2} | {t['embed_query']:>7.1f} | {t['busqueda_vectorial']:>8.1f} | "
+              f"{t['generacion']:>10.1f} | {tok['input_tokens']!s:>6} | {tok['output_tokens']!s:>7} | "
+              f"{r['pregunta'][:30]}")
+    lentas = [r["etapa_mas_lenta"] for r in registros]
+    print(f"\nEtapa más lenta: generacion en {lentas.count('generacion')} de {len(registros)} consultas.")
+
+
+def main() -> None:
+    """3 preguntas con k=3 y la primera repetida con k=6 para ver el impacto en tokens."""
+    preguntas = [
+        "¿Qué proyectos de agua y filtración tiene WATERisLIFE?",
+        "¿Cómo puedo donar a WATERisLIFE?",
+        "¿Cómo contacto a WATERisLIFE?",
+    ]
+    store = cargar_vectorstore()
+    modelo = crear_modelo()
+    registros = [registrar_consulta(p, k=3, store=store, modelo=modelo) for p in preguntas]
+    registros.append(registrar_consulta(preguntas[0], k=6, store=store, modelo=modelo))
+    imprimir_resumen(registros)
+
+    k3, k6 = registros[0]["tokens"]["input_tokens"], registros[-1]["tokens"]["input_tokens"]
+    print(f"Misma pregunta: input_tokens con k=3 = {k3} | con k=6 = {k6}")
+    print(f"Registros agregados a {RUTA_JSONL.name}")
+
+    print("\nComandos para probar y hacer commit:")
+    print("  python -m pytest tests/test_registro_rag.py -v")
+    print("  git add src/registro_rag.py registros_latencia_costo.jsonl tests/test_registro_rag.py README.md")
+    print('  git commit -m "feat(u28): agrega instrumentacion de latencia y costo del flujo RAG '
+          'para WATERisLIFE"')
+
 
 if __name__ == "__main__":
-    CARPETA_DB = "vectorstore_ejemplo"
-    K = 3
-    vs = cargar_vectorstore(CARPETA_DB)
-
-    pregunta = "¿Cuántos intentos hace el cliente ante un TimeoutError y cuánto espera entre cada uno?"
-
-    # tiempos = {}
-    # with medir(tiempos, "embed_y_busqueda"):
-    #     retriever = vs.as_retriever(search_kwargs={"k": K})
-    #     chunks = retriever.invoke(pregunta)
-
-    # contexto, citas = formatear_contexto(chunks)
-    # prompt_con_rag = PROMPT_TEMPLATE.format(contexto=contexto, pregunta=pregunta) #Prompt con los chunks que recibimos de vs y la pregunta
-
-    # print(f"Pregunta sola. Caracteres: {len(pregunta)}. Tokens Aprox: {aprox_tokens(pregunta)}")
-    # print(f"Prompt con RAG. Caracteres: {len(prompt_con_rag)}. Tokens Aprox: {aprox_tokens(prompt_con_rag)}") #Ya incluye chunks
-    # print("Factor de crecimiento:", round(len(prompt_con_rag) / len(pregunta), 1), "x")
-
-    # print("Tiempos:", tiempos)
-
-    registro = registrar_consulta(vs, pregunta, K)
-    print(registro)
-
-    guardar_registro_jsonl(registro)
-
-    """
-    #Flujo normal:
-    #Etapa 1: Embed y la busqueda vectorial (Consulta a mi VS) - Acción Local
-    retriever = vectorstore.as_retriever(search_kwargs={"k": k})
-    chunks = retriever.invoke(pregunta) #busqueda vectorial con Chroma
-
-    #Etapa 2: Armado del prompt (agregando el contexto/chunks formateados) - Acción Local
-    contexto, citas = formatear_contexto(chunks)
-    prompt = PROMPT_TEMPLATE.format(contexto=contexto, pregunta=pregunta)
-
-    #Etapa 3: Generación de la respuesta con Gemini
-    respuesta = chat_model.invoke(prompt)
-    """
+    main()

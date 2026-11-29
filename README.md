@@ -238,6 +238,19 @@ python src/evaluar_recuperacion.py                       # tabla k=1, 3, 5 (usa 
 
 Si cambias los documentos del corpus, vuelve a indexar y revisa los IDs del JSON.
 
+### Registrar latencia, tokens y costo del RAG (Bloque 28)
+
+`src/registro_rag.py` mide con `time.perf_counter()` las 3 etapas de cada consulta por separado: `embed_query` (la pregunta se convierte en vector con la API), `busqueda_vectorial` (búsqueda local en Chroma con ese vector) y `generacion` (Gemini redacta la respuesta). Lee los tokens reales de `usage_metadata`, estima el costo y agrega cada consulta como una línea JSON a `registros_latencia_costo.jsonl` (modo append).
+
+Windows PowerShell, con el venv activo y después de `python src/indexar_corpus.py`:
+
+```powershell
+python -m pytest tests/test_registro_rag.py -v   # pruebas sin API
+python src/registro_rag.py                       # 4 consultas reales: 3 con k=3 y una con k=6
+```
+
+El costo usa precios de referencia de clase (USD 0,30 entrada y 2,50 salida por millón de tokens); verifícalos con la tarifa vigente de Gemini. El registro guarda el texto de la pregunta: usa solo preguntas de prueba sin datos personales.
+
 ## Estructura de carpetas y archivos
 
 | Archivo o carpeta | Para qué sirve |
