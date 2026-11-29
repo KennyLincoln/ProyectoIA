@@ -198,6 +198,19 @@ Pruebas del agente, que no usan la API ni gastan tokens:
 python -m pytest tests/test_agente_waterislife.py -v
 ```
 
+### Indexar el corpus de WATERisLIFE en Chroma (Bloque 24)
+
+El corpus autorizado son 5 documentos Markdown en `data/waterislife_corpus/`, resumidos de waterislife.org (revisado el 29/11/2026). El script `src/indexar_corpus.py` los divide en chunks de 300 caracteres (solapamiento 40), calcula embeddings reales con `models/gemini-embedding-001` y los guarda en `vectorstore/`. Al reindexar borra `vectorstore/` para no duplicar chunks, y al final se reconecta al índice para contar los chunks sin volver a llamar a la API.
+
+Windows PowerShell, desde la carpeta raíz y con el venv activo:
+
+```powershell
+python src/indexar_corpus.py                  # usa la API de Gemini
+python -m pytest tests/test_indexar_corpus.py -v   # pruebas sin API
+```
+
+La carpeta `vectorstore/` se genera al ejecutar y está en `.gitignore`. `pysqlite3-binary` solo se instala en Linux; en Windows no hace falta.
+
 ## Estructura de carpetas y archivos
 
 | Archivo o carpeta | Para qué sirve |

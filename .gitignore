@@ -22,3 +22,6 @@ Thumbs.db
 
 # Pruebas
 .pytest_cache/
+
+# Base vectorial generada por src/indexar_corpus.py (se regenera, no se sube)
+vectorstore/
