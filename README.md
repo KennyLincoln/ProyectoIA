@@ -264,6 +264,14 @@ python -m pytest tests/test_dataset_tuning.py -v
 python src/dataset_tuning.py
 ```
 
+### Decisión de personalización: RAG vs fine-tuning vs PEFT (Bloque 30)
+
+`decision_personalizacion_modelo.md` (en la raíz) compara RAG, fine-tuning completo, PEFT y soft-prompting, y justifica con las métricas reales de los Bloques 27 y 28 por qué la capa factual de WATERisLIFE usa RAG con k=3. También describe cuándo se sumaría un adapter PEFT para clasificar intenciones. Para comprobar su estructura:
+
+```powershell
+python -m pytest tests/test_decision_personalizacion.py -v
+```
+
 ## Estructura de carpetas y archivos
 
 | Archivo o carpeta | Para qué sirve |
