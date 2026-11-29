@@ -157,6 +157,47 @@ Este programa realiza cuatro solicitudes por modelo y muestra:
 - El costo estimado de la solicitud.
 - Los promedios de las solicitudes exitosas.
 
+### Agente WATERisLIFE con límites de autonomía (Bloque 23)
+
+El agente bilingüe responde preguntas sobre WATERisLIFE en español o en inglés.
+Usa tres herramientas, y la única de riesgo alto (`procesar_donacion_o_contacto`)
+se detiene a pedir la aprobación de un operador en la consola antes de registrar
+cualquier dato. Las reglas están en
+[limites_autonomia_agente.md](limites_autonomia_agente.md).
+
+Ejecuta las tres preguntas de demostración:
+
+```bash
+python mi_agente.py
+```
+
+Para hacer una sola pregunta:
+
+```bash
+python mi_agente.py --pregunta "¿Cómo puedo donar?"
+```
+
+Qué deberías ver:
+
+- Para cada pregunta, la herramienta usada y su riesgo, la respuesta y una línea de métricas
+  (tokens, latencia y costo estimado).
+- En la tercera pregunta, un recuadro **APROBACIÓN HUMANA REQUERIDA**. Escribe `s` y pulsa
+  Enter para aprobar; cualquier otra respuesta la rechaza.
+- Al final, `Trazas agregadas en trazas_agente.jsonl`. Cada turno agrega una línea JSON a
+  ese archivo, sin borrar las anteriores, y con el nombre y el correo ocultos.
+
+Para desactivar una herramienta sin tocar el código (plan de contingencia), escribe en `.env`:
+
+```dotenv
+HERRAMIENTAS_DESACTIVADAS=procesar_donacion_o_contacto
+```
+
+Pruebas del agente, que no usan la API ni gastan tokens:
+
+```bash
+python -m pytest tests/test_agente_waterislife.py -v
+```
+
 ## Estructura de carpetas y archivos
 
 | Archivo o carpeta | Para qué sirve |
@@ -165,6 +206,12 @@ Este programa realiza cuatro solicitudes por modelo y muestra:
 | `src/consistencia.py` | Comprueba las respuestas del banco de prompts. |
 | `src/evaluacion_modelos.py` | Compara el tiempo de respuesta y costo de los modelos. |
 | `src/prompts/` | Contiene las instrucciones para la IA y los resultados de las pruebas. |
+| `mi_agente.py` | Punto de entrada del agente WATERisLIFE (Bloque 23). |
+| `src/agents/` | Agente, herramientas, aprobación humana, trazas y métricas. |
+| `src/config/ajustes.py` | Lee y valida la configuración del `.env`. |
+| `src/clients/reintentos.py` | Reintentos con espera exponencial ante errores pasajeros de la API. |
+| `limites_autonomia_agente.md` | Riesgo de cada herramienta, aprobación humana, revisión de trazas y contingencia. |
+| `trazas_agente.jsonl` | Bitácora de auditoría del agente: una línea JSON por turno. |
 | `docs/` | Contiene el diagrama de arquitectura y las decisiones técnicas. |
 | `tests/` | Carpeta reservada para pruebas del proyecto. |
 | `requirements.txt` | Lista las librerías que necesita el programa. |
@@ -262,4 +309,4 @@ Para completar el ensayo de instalación limpia, falta verificar y
 registrar la instalación y ejecución en una copia nueva del repositorio,
 siguiendo únicamente las instrucciones de este README.
 
-**Estado del ensayo completo: pendiente de verificación documentada.**
+**Estado del ensayo completo: pendiente de verificación documentada.**
