@@ -1,0 +1,15 @@
+{"text_input": "Quisiera saber cómo realizar una donación mensual para los proyectos de agua.", "output": "{\"intencion\": \"donacion\", \"prioridad\": \"alta\", \"idioma\": \"es\"}"}
+{"text_input": "How can I make a financial contribution to support clean water in rural schools?", "output": "{\"intencion\": \"donacion\", \"prioridad\": \"alta\", \"idioma\": \"en\"}"}
+{"text_input": "Can I get a tax deduction receipt for my donation?", "output": "{\"intencion\": \"donacion\", \"prioridad\": \"alta\", \"idioma\": \"en\"}"}
+{"text_input": "¿En qué comunidades de Colombia o América Latina están instalando filtros?", "output": "{\"intencion\": \"proyectos\", \"prioridad\": \"media\", \"idioma\": \"es\"}"}
+{"text_input": "What technology do you use for water purification systems?", "output": "{\"intencion\": \"proyectos\", \"prioridad\": \"media\", \"idioma\": \"en\"}"}
+{"text_input": "Where can I read your annual financial report?", "output": "{\"intencion\": \"proyectos\", \"prioridad\": \"media\", \"idioma\": \"en\"}"}
+{"text_input": "Deseo contactar al equipo institucional de WATERisLIFE para una alianza.", "output": "{\"intencion\": \"contacto\", \"prioridad\": \"alta\", \"idioma\": \"es\"}"}
+{"text_input": "¿Tienen oficinas de atención presencial en Santiago?", "output": "{\"intencion\": \"contacto\", \"prioridad\": \"media\", \"idioma\": \"es\"}"}
+{"text_input": "Necesito el correo oficial para enviar una consulta de prensa.", "output": "{\"intencion\": \"contacto\", \"prioridad\": \"media\", \"idioma\": \"es\"}"}
+{"text_input": "I want to apply for a volunteer program in Africa next summer.", "output": "{\"intencion\": \"voluntariado\", \"prioridad\": \"baja\", \"idioma\": \"en\"}"}
+{"text_input": "¿Cuáles son los requisitos para ser voluntario en terreno?", "output": "{\"intencion\": \"voluntariado\", \"prioridad\": \"baja\", \"idioma\": \"es\"}"}
+{"text_input": "Do you accept volunteers for community water projects?", "output": "{\"intencion\": \"voluntariado\", \"prioridad\": \"baja\", \"idioma\": \"en\"}"}
+{"text_input": "¿Cuál es el valor del dólar hoy en el mercado cambiario?", "output": "{\"intencion\": \"fuera_de_dominio\", \"prioridad\": \"baja\", \"idioma\": \"es\"}"}
+{"text_input": "¿Qué precio tienen las acciones de la ONG en bolsa?", "output": "{\"intencion\": \"fuera_de_dominio\", \"prioridad\": \"baja\", \"idioma\": \"es\"}"}
+{"text_input": "Can you recommend a good recipe for chocolate cake?", "output": "{\"intencion\": \"fuera_de_dominio\", \"prioridad\": \"baja\", \"idioma\": \"en\"}"}

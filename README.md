@@ -251,6 +251,19 @@ python src/registro_rag.py                       # 4 consultas reales: 3 con k=3
 
 El costo usa precios de referencia de clase (USD 0,30 entrada y 2,50 salida por millón de tokens); verifícalos con la tarifa vigente de Gemini. El registro guarda el texto de la pregunta: usa solo preguntas de prueba sin datos personales.
 
+### Dataset para personalización con PEFT (Bloque 29)
+
+Los hechos de WATERisLIFE se resuelven con RAG (Bloques 24-28), porque cambian y deben venir del corpus. La personalización (PEFT con adapters) se reserva para un problema de comportamiento: que un clasificador de mensajes responda siempre el mismo JSON `{"intencion", "prioridad", "idioma"}`. Fine-tuning completo es más caro y lento de iterar, y soft-prompting no está disponible en la API gestionada de Gemini.
+
+`src/dataset_tuning.py` tiene 15 ejemplos etiquetados (3 por intención: `donacion`, `proyectos`, `contacto`, `voluntariado`, `fuera_de_dominio`). Valida la estructura, revisa el balance, rompe una copia a propósito para mostrar que el validador detecta los errores, muestra la configuración PEFT de `google.genai` **sin enviar ningún entrenamiento** y exporta `data/dataset_tuning_waterislife.jsonl`.
+
+Windows PowerShell, con el venv activo (no usa la API):
+
+```powershell
+python -m pytest tests/test_dataset_tuning.py -v
+python src/dataset_tuning.py
+```
+
 ## Estructura de carpetas y archivos
 
 | Archivo o carpeta | Para qué sirve |
