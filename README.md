@@ -223,6 +223,21 @@ python src/recuperacion.py                                     # 2 preguntas de 
 python src/recuperacion.py "¿Cómo puedo donar a WATERisLIFE?"  # tu propia pregunta
 ```
 
+### Evaluar la recuperación: Precisión@k, Recall@k y F1 (Bloque 27)
+
+`data/evaluacion_recuperacion_waterislife.json` tiene 11 preguntas propias de WATERisLIFE. Para cada una indica los IDs de chunk correctos (`doc_0`, `doc_1`...) asignados en el Bloque 24, junto con una frase que ese chunk debe contener; una prueba comprueba que los IDs sigan calzando si se cambia el corpus. Una pregunta no tiene respuesta en el corpus: su recall es `None` y se excluye de los promedios.
+
+`src/evaluar_recuperacion.py` consulta `vectorstore/` una sola vez por pregunta con k=5 y calcula las métricas para k=1, 3 y 5 recortando la lista, para no gastar cuota de más. Imprime una tabla con el trade-off de k y guarda el detalle en `docs/resultados_evaluacion_recuperacion.json`.
+
+Windows PowerShell, con el venv activo y después de `python src/indexar_corpus.py`:
+
+```powershell
+python -m pytest tests/test_evaluar_recuperacion.py -v   # pruebas (una usa la API si hay vectorstore/ y clave)
+python src/evaluar_recuperacion.py                       # tabla k=1, 3, 5 (usa la API de embeddings)
+```
+
+Si cambias los documentos del corpus, vuelve a indexar y revisa los IDs del JSON.
+
 ## Estructura de carpetas y archivos
 
 | Archivo o carpeta | Para qué sirve |

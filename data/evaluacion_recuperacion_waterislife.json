@@ -1,0 +1,46 @@
+[
+  {
+    "pregunta": "¿Cómo apoya WATERisLIFE el acceso a agua limpia y saneamiento?",
+    "relevantes": {"doc_1": "soluciones de agua, saneamiento e higiene", "doc_5": "tecnología de filtración"}
+  },
+  {
+    "pregunta": "¿Cuáles son los métodos oficiales para realizar una donación?",
+    "relevantes": {"doc_12": "plataforma Raisely", "doc_13": "donante mensual"}
+  },
+  {
+    "pregunta": "¿Cuál es la misión y visión oficial de la ONG?",
+    "relevantes": {"doc_1": "## Misión", "doc_2": "declaración formal de visión"}
+  },
+  {
+    "pregunta": "¿Cómo contactar al equipo institucional de WATERisLIFE?",
+    "relevantes": {"doc_16": "info@waterislife.org", "doc_17": "Dirección postal"}
+  },
+  {
+    "pregunta": "¿En qué países trabaja WATERisLIFE y a cuántas personas ha beneficiado?",
+    "relevantes": {"doc_8": "190.000 personas", "doc_9": "Kenia: 103.820"}
+  },
+  {
+    "pregunta": "¿Qué porcentaje del presupuesto se destina a proyectos?",
+    "relevantes": {"doc_14": "70 % de su presupuesto", "doc_24": "70 % del presupuesto"}
+  },
+  {
+    "pregunta": "¿Cuánto cuesta una alianza anual para empresas?",
+    "relevantes": {"doc_19": "USD 5.000", "doc_20": "USD 10.000", "doc_21": "USD 20.000"}
+  },
+  {
+    "pregunta": "¿Puedo ser voluntario en WATERisLIFE?",
+    "relevantes": {"doc_23": "programa de voluntariado"}
+  },
+  {
+    "pregunta": "¿WATERisLIFE es una organización registrada y cuál es su EIN?",
+    "relevantes": {"doc_0": "EIN 93-3658629", "doc_15": "EIN 93-3658629", "doc_25": "EIN 93-3658629"}
+  },
+  {
+    "pregunta": "¿Dónde están las oficinas de WATERisLIFE?",
+    "relevantes": {"doc_10": "Sede global", "doc_0": "oficinas en Chile, Kenia y México"}
+  },
+  {
+    "pregunta": "¿En qué bolsa de valores cotiza la organización?",
+    "relevantes": {}
+  }
+]
