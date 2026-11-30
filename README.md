@@ -41,7 +41,7 @@ Antes de comenzar, necesitas:
 - **Conexión a internet:** necesaria para instalar dependencias y consultar la API.
 
 En VS Code, abre **Terminal → Nueva terminal**.
-Ejecuta los comandos correspondientes a tu sistema operativo, uno por uno.
+Ejecuta los comandos correspondientes a tu sistema operativo, uno por uno
 
 ### Para Windows — PowerShell
 
@@ -475,4 +475,4 @@ Para completar el ensayo de instalación limpia, falta verificar y
 registrar la instalación y ejecución en una copia nueva del repositorio,
 siguiendo únicamente las instrucciones de este README.
 
-**Estado del ensayo completo: pendiente de verificación documentada.**
+**Estado del ensayo completo: pendiente de verificación documentada.**
