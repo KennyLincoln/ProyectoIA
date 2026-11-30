@@ -109,8 +109,8 @@ def extraer_fuentes(docs: list[Document]) -> list[Fuente]:
 
 
 def citas_en_respuesta(respuesta: str) -> set[str]:
-    """Nombres de archivo citados entre corchetes, por ejemplo [doc02_proyectos_agua.md]."""
-    return set(re.findall(r"\[([^\[\]]+?\.md)\]", respuesta))
+    """Nombres de archivo citados entre corchetes, por ejemplo [doc02_proyectos_agua.md] o [reporte_2024.pdf]."""
+    return set(re.findall(r"\[([^\[\]]+?\.(?:md|txt|pdf))\]", respuesta))
 
 
 def crear_modelo() -> Any:

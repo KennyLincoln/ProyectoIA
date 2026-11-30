@@ -113,6 +113,46 @@ GEMINI_API_KEY=
 El archivo `.env` es personal y debe permanecer excluido de GitHub
 mediante `.gitignore`.
 
+## Gate 2: de cero a una consulta de punta a punta
+
+Después de instalar y configurar el `.env` (sección anterior), estos pasos bastan para comprobar el servicio completo. Los comandos son para Windows PowerShell con el venv activo. En macOS y Linux usa `python3`.
+
+1. **Revisar el entorno** (paquetes, `GEMINI_API_KEY` sin mostrarla e índice):
+
+```powershell
+python verificar_entorno.py
+```
+
+Debe terminar con `Entorno listo para la corrida final`. Si dice `Pendiente: indexar el corpus`, sigue con el paso 2.
+
+2. **Indexar el corpus** (la primera vez crea `vectorstore/`; las siguientes solo actualizan lo que cambió):
+
+```powershell
+python src/indexar_corpus.py
+```
+
+Verás `indice_creado`, `indice_actualizado` o `indice_reutilizado`. Para reconstruir todo desde cero: `python src/indexar_corpus.py --desde-cero`.
+
+3. **Correr el servicio de punta a punta**:
+
+```powershell
+python servicio_rag.py
+python servicio_rag.py "¿En qué países trabaja WATERisLIFE?"
+```
+
+Primero responde una consulta estándar con su cita `[docXX.md]`, sus `fuentes` y la `auditoria` (todos los eventos con el mismo `trace_id`). Después hace una consulta de donación corporativa: el grafo de LangGraph se pausa con `interrupt()` y te pide aprobar (`s`) o rechazar (`n`), y se reanuda con `Command(resume=...)`. Al final debe decir `Proceso terminado sin errores.` Sin API key, o con `--simulado`, corre con embeddings y modelo simulados y lo indica en pantalla.
+
+4. **Comprobar los 4 criterios no compensables y la autoevaluación** (no usan la API):
+
+```powershell
+python -m pytest tests/test_gate2.py -v
+python autoevaluacion_gate2.py
+```
+
+**Agregar documentos al corpus.** Guarda archivos `.md`, `.txt` o `.pdf` en `data/waterislife_corpus/`; por ejemplo, el corpus maestro de NotebookLM o los reportes anuales. En un `.md` o `.txt`, escribe en una línea `Fuente: https://...` con la página oficial, para que la respuesta pueda citar su url. Los PDF necesitan `pypdf` (ya está en `requirements.txt`). Luego corre `python src/indexar_corpus.py`: solo se calculan los embeddings de lo nuevo.
+
+La evidencia de cada dimensión de la rúbrica está en [docs/checklist_gate2_waterislife.md](docs/checklist_gate2_waterislife.md).
+
 ## Cómo ejecutar el proyecto
 
 Mantén el entorno virtual activado y ejecuta los comandos desde la
@@ -322,6 +362,12 @@ python src/recuperacion.py "Quiero registrar una donación corporativa para mi e
 | `src/prompts/__init__.py` | Versiones v1 y v2 del prompt del sistema; la activa se elige con `PROMPT_VERSION` (Bloque 32). |
 | `src/gobernanza.py` | Supervisión humana ante consultas sensibles o inciertas e indicadores de riesgo (Bloque 32). |
 | `matriz_riesgos_ia.md` | Matriz de riesgos de IA Generativa con mitigación en código e indicadores (Bloque 32). |
+| `servicio_rag.py` | Punto de entrada del Gate 2: índice, consulta con citas y supervisión humana de punta a punta. |
+| `src/orquestador_gate2.py` | Grafo de LangGraph del servicio con `interrupt()`, `Command(resume=...)` e `InMemorySaver`. |
+| `verificar_entorno.py` | Revisa paquetes, `GEMINI_API_KEY` (sin mostrarla) e índice antes de la corrida final. |
+| `autoevaluacion_gate2.py` | Promedio ponderado de la rúbrica y confirmación de los 4 criterios no compensables. |
+| `tests/test_gate2.py` | Pruebas de los 4 criterios no compensables, sin API. |
+| `docs/checklist_gate2_waterislife.md` | Evidencia de cada dimensión de la rúbrica del Gate 2. |
 | `limites_autonomia_agente.md` | Riesgo de cada herramienta, aprobación humana, revisión de trazas y contingencia. |
 | `trazas_agente.jsonl` | Bitácora de auditoría del agente: una línea JSON por turno. |
 | `docs/` | Contiene el diagrama de arquitectura y las decisiones técnicas. |

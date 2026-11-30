@@ -75,6 +75,11 @@ def iniciar_traza() -> str:
     return trace_id
 
 
+def fijar_traza(trace_id: str) -> None:
+    """Vuelve a activar un trace_id existente (por ejemplo, al reanudar un grafo pausado)."""
+    TRACE_ID.set(trace_id)
+
+
 def obtener_trace_id() -> str | None:
     """Devuelve el trace_id activo, o None si no se ha iniciado una traza."""
     return TRACE_ID.get()

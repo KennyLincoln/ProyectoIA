@@ -42,10 +42,18 @@ def test_matriz_riesgos_existe_y_tiene_5_filas():
     for riesgo in RIESGOS_OBLIGATORIOS:
         assert riesgo in texto, riesgo
     for fila in filas:
-        _, _, impacto, probabilidad, nivel, mitigacion, indicador = fila
+        _, _, impacto, probabilidad, nivel, mitigacion, indicador, supervision = fila
         assert impacto in {"Alto", "Medio", "Bajo"} and probabilidad in {"Alta", "Media", "Baja"}
         assert nivel in {"ALTO", "MEDIO", "BAJO"}
-        assert mitigacion and indicador
+        assert mitigacion and indicador and supervision
+
+
+def test_cada_riesgo_alto_tiene_punto_de_supervision_concreto():
+    """Gate 2: todo riesgo ALTO o CRITICO se conecta a un punto de supervisión humana."""
+    altos = [f for f in filas_matriz() if f[4] in {"ALTO", "CRITICO"}]
+    assert altos
+    for fila in altos:
+        assert len(fila[7]) > 40, f"{fila[0]} necesita un punto de supervisión concreto"
 
 
 def test_matriz_solo_nombra_funciones_que_existen():

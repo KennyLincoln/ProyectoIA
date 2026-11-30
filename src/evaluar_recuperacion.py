@@ -66,6 +66,20 @@ def cargar_casos(ruta: Path = RUTA_CASOS) -> list[dict]:
 
 # ---------- Evaluación ----------
 
+def validar_evidencia(casos: list[dict], textos_por_id: dict[str, str]) -> list[str]:
+    """Comprueba que cada frase de evidencia siga dentro del chunk que dice el JSON.
+
+    Si el corpus o el chunking cambian, los ids pueden moverse; esta revisión lo detecta
+    antes de calcular métricas con un ground truth desactualizado.
+    """
+    errores = []
+    for caso in casos:
+        for id_chunk, frase in caso["evidencia"].items():
+            if frase not in textos_por_id.get(id_chunk, ""):
+                errores.append(f"{id_chunk}: no contiene {frase!r} ({caso['pregunta'][:40]}...)")
+    return errores
+
+
 def recuperar_ids(retriever: Any, casos: list[dict]) -> list[list[str]]:
     """Consulta el retriever una vez por pregunta y guarda los IDs en orden (c.id)."""
     return [[c.id for c in retriever.invoke(caso["pregunta"])] for caso in casos]
@@ -120,6 +134,12 @@ def main() -> None:
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
     casos = cargar_casos()
     store = cargar_vectorstore()
+    contenido = store.get()
+    errores = validar_evidencia(casos, dict(zip(contenido["ids"], contenido["documents"])))
+    if errores:
+        print("ATENCIÓN: el ground truth no coincide con el índice actual:")
+        for error in errores:
+            print(f"  - {error}")
     retriever = store.as_retriever(search_kwargs={"k": max(VALORES_K)})
 
     inicio = time.perf_counter()
@@ -135,14 +155,7 @@ def main() -> None:
         ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"Detalle guardado en docs/{RUTA_RESULTADOS.name}")
 
-    print("\nComandos para probar y hacer commit:")
-    print("  python -m pytest tests/test_indexar_corpus.py tests/test_recuperacion.py tests/test_evaluar_recuperacion.py -v")
-    print("  git add src/evaluar_recuperacion.py tests/test_evaluar_recuperacion.py "
-          "data/evaluacion_recuperacion_waterislife.json docs/resultados_evaluacion_recuperacion.json "
-          "README.md")
-    print('  git commit -m "feat(u27): evaluacion cuantitativa de precision, recall y F1 para '
-          'WATERisLIFE"')
-
+    print("\nPara probar: python -m pytest tests/test_evaluar_recuperacion.py -v")
 
 if __name__ == "__main__":
     main()

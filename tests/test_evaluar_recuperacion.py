@@ -73,3 +73,15 @@ def test_evaluacion_real_vectorstore():
     resultado = ev.evaluar_recuperacion(retriever, casos, k=3)
     assert all(i.startswith("doc_") for d in resultado["detalle"] for i in d["recuperados"])
     assert resultado["precision"] > 0.0 and resultado["recall"] > 0.0
+
+
+def test_ground_truth_sigue_valido_con_el_corpus_actual():
+    """Gate 2: las frases de evidencia siguen en los chunks que indica el JSON."""
+    import evaluar_recuperacion as ev
+    import indexar_corpus as ic
+
+    chunks = ic.dividir_en_chunks(ic.cargar_documentos())
+    textos = dict(zip(ic.generar_ids(chunks), (c.page_content for c in chunks)))
+    assert ev.validar_evidencia(ev.cargar_casos(), textos) == []
+    assert ev.validar_evidencia([{"pregunta": "x", "evidencia": {"doc_0": "frase inexistente"}}],
+                                textos)

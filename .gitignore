@@ -25,3 +25,6 @@ Thumbs.db
 
 # Base vectorial generada por src/indexar_corpus.py (se regenera, no se sube)
 vectorstore/
+
+# Índice del modo simulado de servicio_rag.py (Gate 2), se regenera solo
+vectorstore_simulado/

@@ -8,9 +8,12 @@ import indexar_corpus as ic
 
 def test_carga_cinco_documentos_con_metadatos():
     documentos = ic.cargar_documentos()
-    assert len(documentos) == 5
+    base = [d for d in documentos if d.metadata["fuente"] in ic.METADATOS]
+    assert len(base) == 5
+    assert [d.metadata["fuente"] for d in documentos[:5]] == list(ic.METADATOS)  # base primero
     for doc in documentos:
-        assert {"fuente", "titulo", "url", "idioma"} <= set(doc.metadata)
+        assert {"fuente", "titulo", "url", "idioma", "categoria", "fecha"} <= set(doc.metadata)
+    for doc in base:
         assert doc.metadata["url"].startswith("https://waterislife.org")
 
 
@@ -75,3 +78,48 @@ def test_reiniciar_bloqueado_vacia_la_coleccion(tmp_path, monkeypatch):
     assert ic.reiniciar_vectorstore(carpeta, espera=0) is True
     ic.indexar(chunks, ids, embeddings, carpeta)
     assert ic.verificar_persistencia(embeddings, carpeta) == len(chunks)
+
+
+def test_documento_extra_se_indexa_con_metadatos(tmp_path):
+    """Gate 2: un .md agregado a la carpeta del corpus se carga después de los 5 base."""
+    for nombre in ic.METADATOS:
+        (tmp_path / nombre).write_text((ic.CARPETA_CORPUS / nombre).read_text(encoding="utf-8"),
+                                       encoding="utf-8")
+    (tmp_path / "corpus_maestro.md").write_text(
+        "# Corpus maestro\nFuente: https://waterislife.org/about/\n\nTexto nuevo de prueba.",
+        encoding="utf-8")
+    documentos = ic.cargar_documentos(tmp_path)
+    extra = documentos[-1]
+    assert len(documentos) == 6
+    assert extra.metadata["fuente"] == "corpus_maestro.md"
+    assert extra.metadata["titulo"] == "Corpus maestro"
+    assert extra.metadata["url"] == "https://waterislife.org/about/"
+    assert "Fuente:" not in extra.page_content
+
+
+def test_actualizacion_incremental_reutiliza_y_solo_toca_lo_que_cambio(tmp_path):
+    """Bloque 25: la segunda corrida no recalcula nada; un cambio toca solo ese chunk."""
+    carpeta = tmp_path / "vectorstore"
+    embeddings = DeterministicFakeEmbedding(size=32)
+    chunks = ic.dividir_en_chunks(ic.cargar_documentos())
+    ids = ic.generar_ids(chunks)
+
+    primera = ic.actualizar_indice(chunks, ids, embeddings, carpeta)
+    assert primera["estado"] == "indice_creado" and primera["agregados"] == len(chunks)
+
+    segunda = ic.actualizar_indice(chunks, ids, embeddings, carpeta)
+    assert segunda["estado"] == "indice_reutilizado"
+    assert segunda["sin_cambios"] == len(chunks) and segunda["total"] == len(chunks)
+
+    chunks[0].page_content += " Texto actualizado."
+    nuevo = chunks[0].model_copy()
+    nuevo.page_content = "Documento nuevo agregado al final del corpus, con texto suficiente."
+    tercera = ic.actualizar_indice(chunks[:-1] + [nuevo] + [chunks[-1]],
+                                   ids + [f"doc_{len(ids)}"], embeddings, carpeta)
+    assert tercera["estado"] == "indice_actualizado"
+    assert tercera["actualizados"] == 2  # el chunk 0 cambiado y el penúltimo id ahora es otro texto
+    assert tercera["agregados"] == 1
+    assert tercera["total"] == len(chunks) + 1
+
+    cuarta = ic.actualizar_indice(chunks[:-1], ids[:-1], embeddings, carpeta)
+    assert cuarta["eliminados"] == 2 and cuarta["total"] == len(chunks) - 1

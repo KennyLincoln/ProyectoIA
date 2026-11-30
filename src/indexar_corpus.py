@@ -1,7 +1,15 @@
-"""Bloque 24: indexa el corpus autorizado de WATERisLIFE y persiste sus embeddings en Chroma.
+"""Bloques 24 y 25: indexa el corpus autorizado de WATERisLIFE y lo persiste en Chroma.
+
+Desde el Gate 2 la indexación es incremental: si vectorstore/ ya tiene chunks, solo se
+calculan embeddings para los chunks nuevos o modificados y se borran los que ya no existen.
+Así no se reconstruye el índice en cada corrida ni se paga de nuevo por lo que no cambió.
+
+Además de los 5 documentos base, se indexa cualquier .md, .txt o .pdf extra que pongas en
+data/waterislife_corpus/ (por ejemplo, el corpus maestro de NotebookLM o los reportes anuales).
 
 Uso (desde la carpeta raíz del proyecto, con el venv activo):
-    python src/indexar_corpus.py
+    python src/indexar_corpus.py               # actualización incremental (recomendado)
+    python src/indexar_corpus.py --desde-cero  # borra vectorstore/ y reindexa todo
 """
 
 # Parche SQLite: Chroma necesita sqlite3 >= 3.35. Si el sistema trae uno antiguo
@@ -14,13 +22,15 @@ try:
 except ImportError:
     pass
 
-import json
+import argparse
+import hashlib
 import logging
 import os
 import re
 import shutil
 import stat
 import time
+from datetime import date
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -30,6 +40,7 @@ from langchain_core.embeddings import Embeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from clients.reintentos import con_reintento
+from logger import log_evento
 
 logger = logging.getLogger("waterislife.indexador")
 
@@ -42,32 +53,46 @@ CHUNK_SIZE = 300
 CHUNK_OVERLAP = 40
 LARGO_MINIMO_CHUNK = 60  # un chunk más corto (por ejemplo, solo un título) no aporta evidencia
 
-# Metadatos de cada documento autorizado: título, enlace oficial e idioma.
+EXTENSIONES_EXTRA = (".md", ".txt", ".pdf")
+# Fecha en que se redactaron los 5 documentos base a partir de waterislife.org (Bloque 24).
+FECHA_CAPTURA_BASE = "2026-11-29"
+
+# Metadatos de cada documento autorizado: título, enlace oficial, idioma, categoría y fecha.
 METADATOS: dict[str, dict[str, str]] = {
     "doc01_mision.md": {
         "titulo": "Misión, visión y modelo de intervención",
         "url": "https://waterislife.org/",
         "idioma": "es",
+        "categoria": "mision",
+        "fecha": FECHA_CAPTURA_BASE,
     },
     "doc02_proyectos_agua.md": {
         "titulo": "Proyectos de agua, filtración y saneamiento",
         "url": "https://waterislife.org/where-we-work/",
         "idioma": "es",
+        "categoria": "proyectos",
+        "fecha": FECHA_CAPTURA_BASE,
     },
     "doc03_donaciones.md": {
         "titulo": "Cómo donar y transparencia",
         "url": "https://waterislife.org/donate/",
         "idioma": "es",
+        "categoria": "donaciones",
+        "fecha": FECHA_CAPTURA_BASE,
     },
     "doc04_contacto_ong.md": {
         "titulo": "Contacto oficial y alianzas institucionales",
         "url": "https://waterislife.org/contact-us",
         "idioma": "es",
+        "categoria": "contacto",
+        "fecha": FECHA_CAPTURA_BASE,
     },
     "doc05_preguntas_frecuentes.md": {
         "titulo": "Preguntas frecuentes: voluntariado y uso de fondos",
         "url": "https://waterislife.org/financials/",
         "idioma": "es",
+        "categoria": "preguntas_frecuentes",
+        "fecha": FECHA_CAPTURA_BASE,
     },
 }
 
@@ -94,7 +119,11 @@ def limpiar_markdown(texto: str) -> str:
 
 
 def cargar_documentos(carpeta: Path = CARPETA_CORPUS) -> list[Document]:
-    """Lee los 5 archivos Markdown y les asigna fuente, título, url e idioma."""
+    """Lee los 5 documentos base y luego los extra (.md, .txt, .pdf) de la carpeta del corpus.
+
+    El orden importa: primero los 5 base, así sus ids (doc_0, doc_1, ...) no cambian cuando
+    agregas documentos nuevos, y la evaluación del Bloque 27 sigue siendo válida.
+    """
     documentos: list[Document] = []
     for nombre, meta in METADATOS.items():
         ruta = carpeta / nombre
@@ -104,7 +133,41 @@ def cargar_documentos(carpeta: Path = CARPETA_CORPUS) -> list[Document]:
             page_content=limpiar_markdown(ruta.read_text(encoding="utf-8")),
             metadata={"fuente": nombre, **meta},
         ))
+    for ruta in sorted(Path(carpeta).rglob("*")):
+        if ruta.suffix.lower() in EXTENSIONES_EXTRA and ruta.name not in METADATOS:
+            documento = cargar_documento_extra(ruta)
+            if documento is not None:
+                documentos.append(documento)
     return documentos
+
+
+def cargar_documento_extra(ruta: Path) -> Document | None:
+    """Lee un documento agregado por ti. Si trae una línea 'Fuente: https://...', esa es su url."""
+    if ruta.suffix.lower() == ".pdf":
+        try:
+            from pypdf import PdfReader
+        except ImportError:
+            logger.warning("Se omite %s: instala pypdf para leer PDF (pip install pypdf).", ruta.name)
+            return None
+        texto = "\n\n".join(pagina.extract_text() or "" for pagina in PdfReader(str(ruta)).pages)
+    else:
+        texto = ruta.read_text(encoding="utf-8")
+    if not texto.strip():
+        logger.warning("Se omite %s: no tiene texto legible.", ruta.name)
+        return None
+    url = re.search(r"^Fuente:\s*(https?://\S+)", texto, flags=re.MULTILINE)
+    titulo = re.search(r"^#\s+(.+)$", texto, flags=re.MULTILINE)
+    return Document(
+        page_content=limpiar_markdown(texto),
+        metadata={
+            "fuente": ruta.name,
+            "titulo": titulo.group(1).strip() if titulo else ruta.stem.replace("_", " "),
+            "url": url.group(1) if url else "",
+            "idioma": "es",
+            "categoria": "reporte" if ruta.suffix.lower() == ".pdf" else "complementario",
+            "fecha": date.fromtimestamp(ruta.stat().st_mtime).isoformat(),
+        },
+    )
 
 
 def dividir_en_chunks(documentos: list[Document]) -> list[Document]:
@@ -179,6 +242,62 @@ def indexar(chunks: list[Document], ids: list[str], embeddings: Embeddings,
     ))
 
 
+def huella_chunk(chunk: Document) -> str:
+    """Hash corto del texto y la fuente de un chunk: si cambia, el chunk se vuelve a indexar."""
+    base = f"{chunk.metadata.get('fuente', '')}|{chunk.page_content}"
+    return hashlib.sha256(base.encode("utf-8")).hexdigest()[:16]
+
+
+def actualizar_indice(chunks: list[Document], ids: list[str], embeddings: Embeddings,
+                      carpeta: Path = CARPETA_VECTORSTORE) -> dict:
+    """Actualización incremental (Bloque 25): reutiliza el índice y solo toca lo que cambió.
+
+    - id nuevo -> se agrega (se calcula su embedding).
+    - id existente con otra huella -> se reemplaza.
+    - id que ya no existe en el corpus -> se borra.
+    - id con la misma huella -> no se toca (no gasta API).
+    Devuelve el estado: indice_creado, indice_actualizado o indice_reutilizado.
+    """
+    store = Chroma(persist_directory=str(carpeta), embedding_function=embeddings)
+    actuales = store.get(include=["metadatas"])
+    previas = {i: (m or {}).get("huella") for i, m in zip(actuales["ids"], actuales["metadatas"])}
+
+    por_agregar: list[Document] = []
+    ids_por_agregar: list[str] = []
+    cambiados: list[str] = []
+    for chunk, id_chunk in zip(chunks, ids):
+        huella = huella_chunk(chunk)
+        if previas.get(id_chunk) == huella:
+            continue
+        if id_chunk in previas:
+            cambiados.append(id_chunk)
+        por_agregar.append(Document(page_content=chunk.page_content,
+                                    metadata={**chunk.metadata, "huella": huella}))
+        ids_por_agregar.append(id_chunk)
+    vigentes = set(ids)
+    eliminados = [i for i in previas if i not in vigentes]
+
+    if cambiados or eliminados:
+        store.delete(ids=cambiados + eliminados)
+    if por_agregar:
+        con_reintento(lambda: store.add_documents(por_agregar, ids=ids_por_agregar))
+
+    if not previas:
+        estado = "indice_creado"
+    elif por_agregar or eliminados:
+        estado = "indice_actualizado"
+    else:
+        estado = "indice_reutilizado"
+    return {
+        "estado": estado,
+        "agregados": len(por_agregar) - len(cambiados),
+        "actualizados": len(cambiados),
+        "eliminados": len(eliminados),
+        "sin_cambios": len(chunks) - len(por_agregar),
+        "total": store._collection.count(),
+    }
+
+
 def verificar_persistencia(embeddings: Embeddings, carpeta: Path = CARPETA_VECTORSTORE) -> int:
     """Se reconecta al índice guardado y cuenta los chunks, sin volver a indexar."""
     store = Chroma(persist_directory=str(carpeta), embedding_function=embeddings)
@@ -187,18 +306,13 @@ def verificar_persistencia(embeddings: Embeddings, carpeta: Path = CARPETA_VECTO
     return total
 
 
-def imprimir_comandos_git() -> None:
-    """Muestra los comandos para probar y guardar este bloque en Git."""
-    print("\nComandos para probar y hacer commit:")
-    print("  python src/indexar_corpus.py")
-    print("  git add .gitignore data/ src/indexar_corpus.py requirements.txt")
-    print('  git commit -m "feat(u24): indexa corpus de WATERisLIFE con embeddings y '
-          'persistencia en Chroma DB"')
-
-
 def main() -> None:
-    """Ejecuta la ingesta completa: cargar, dividir, indexar y verificar."""
+    """Ingesta: cargar, dividir y actualizar el índice (incremental o desde cero) y verificar."""
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+    parser = argparse.ArgumentParser(description="Indexa el corpus de WATERisLIFE en Chroma.")
+    parser.add_argument("--desde-cero", action="store_true",
+                        help="borra vectorstore/ y vuelve a calcular todos los embeddings")
+    args = parser.parse_args()
     clave = cargar_clave_api()
 
     documentos = cargar_documentos()
@@ -206,25 +320,21 @@ def main() -> None:
     ids = generar_ids(chunks)
     print(f"Documentos cargados: {len(documentos)} | Chunks generados: {len(chunks)}")
 
-    if reiniciar_vectorstore():
+    if args.desde_cero and reiniciar_vectorstore():
         print("Se eliminó la carpeta vectorstore/ anterior para reindexar desde cero.")
 
     embeddings = crear_embeddings(clave)
     inicio = time.perf_counter()
-    indexar(chunks, ids, embeddings)
+    resumen = actualizar_indice(chunks, ids, embeddings)
     latencia_ms = round((time.perf_counter() - inicio) * 1000, 1)
-    logger.info(json.dumps({
-        "evento": "indexacion_corpus",
-        "modelo_embeddings": MODELO_EMBEDDINGS,
-        "documentos": len(documentos),
-        "chunks": len(chunks),
-        "caracteres": sum(len(c.page_content) for c in chunks),
-        "latencia_ms": latencia_ms,
-    }, ensure_ascii=False))
+    log_evento("INFO", "indexacion_corpus", modelo_embeddings=MODELO_EMBEDDINGS,
+               documentos=len(documentos), chunks=len(chunks), latencia_ms=latencia_ms, **resumen)
+    print(f"Resultado: {resumen['estado']} | agregados {resumen['agregados']}, actualizados "
+          f"{resumen['actualizados']}, eliminados {resumen['eliminados']}, sin cambios "
+          f"{resumen['sin_cambios']}")
 
     verificar_persistencia(embeddings)
-    imprimir_comandos_git()
-
+    print("\nSiguiente paso: python servicio_rag.py")
 
 if __name__ == "__main__":
     main()
