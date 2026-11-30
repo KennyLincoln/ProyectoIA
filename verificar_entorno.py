@@ -30,8 +30,9 @@ def main() -> int:
 
     problemas: list[str] = []
     print("Python:", sys.version.split()[0])
-    if sys.version_info < (3, 10):
-        problemas.append("usar Python 3.10 o superior")
+    if sys.version_info < (3, 12):
+        # numpy 2.5.4 (requirements.txt) exige Python 3.12 o superior.
+        problemas.append("usar Python 3.12 o superior")
 
     for paquete in PAQUETES:
         try:

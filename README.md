@@ -34,7 +34,7 @@ Por ejemplo, una respuesta del asistente puede tener esta estructura:
 
 Antes de comenzar, necesitas:
 
-- **Python 3:** permite ejecutar el programa.
+- **Python 3.12 o superior:** permite ejecutar el programa. Con 3.10 o 3.11 la instalación falla, porque `numpy` 2.5.4 exige 3.12. Revisa tu versión con `py --version`.
 - **Git:** permite descargar el proyecto desde GitHub.
 - **Visual Studio Code:** permite abrir y editar sus archivos.
 - **Una API key de Gemini:** es la credencial que autoriza las consultas al servicio.
@@ -62,6 +62,10 @@ py -m venv venv
 El entorno virtual mantiene las librerías de este proyecto separadas
 de las utilizadas por otros proyectos. Al activarlo, aparecerá
 `(venv)` al inicio de la terminal.
+
+Si PowerShell dice que la ejecución de scripts está deshabilitada,
+corre `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`
+(solo afecta a esa terminal) y vuelve a activar.
 
 3. Instala las dependencias y crea el archivo de configuración:
 
@@ -131,7 +135,7 @@ Debe terminar con `Entorno listo para la corrida final`. Si dice `Pendiente: ind
 python src/indexar_corpus.py
 ```
 
-Verás `indice_creado`, `indice_actualizado` o `indice_reutilizado`. Para reconstruir todo desde cero: `python src/indexar_corpus.py --desde-cero`.
+Verás `indice_creado`, `indice_actualizado` o `indice_reutilizado`. Para reconstruir todo desde cero: `python src/indexar_corpus.py --desde-cero`. Con los 5 documentos base tarda menos de un minuto; con los reportes PDF (opcionales) son unos 415 fragmentos y puede tardar varios minutos. Si Gemini responde `429` (límite de la capa gratuita), el script reintenta solo con espera creciente; si aun así se detiene, espera un minuto y vuelve a correrlo.
 
 3. **Correr el servicio de punta a punta**:
 
@@ -149,7 +153,11 @@ python -m pytest tests/test_gate2.py -v
 python autoevaluacion_gate2.py
 ```
 
+**Sin API key.** Quien revise el proyecto puede comprobarlo sin clave: con `GEMINI_API_KEY=` vacío, `verificar_entorno.py` termina con `Pendiente: definir GEMINI_API_KEY...` (es lo esperado), y `python servicio_rag.py --simulado --aprobar`, `python -m pytest tests/test_gate2.py -v` y `python autoevaluacion_gate2.py` funcionan igual, sin llamar a la API.
+
 **Agregar documentos al corpus.** Guarda archivos `.md`, `.txt` o `.pdf` en `data/waterislife_corpus/`; por ejemplo, el corpus maestro de NotebookLM o los reportes anuales. En un `.md` o `.txt`, escribe en una línea `Fuente: https://...` con la página oficial, para que la respuesta pueda citar su url. Los PDF necesitan `pypdf` (ya está en `requirements.txt`). Luego corre `python src/indexar_corpus.py`: solo se calculan los embeddings de lo nuevo.
+
+**Reportes en PDF.** Los reportes anuales 2023, 2024 y 2025 se descargan desde https://waterislife.org/impact/#impact-report, y los Form 990 públicos de 2023 y 2024 desde https://waterislife.org/financials/. Guárdalos en `data/waterislife_corpus/` con estos nombres: `2023-impact-report.pdf`, `WATERisLIFE-Annual-Report-2024.pdf`, `WATERisLIFE-Annual-Report-2025.pdf`, `WATERisLIFE-Global-2023-990.pdf` y `WATERisLIFE-Global-2024-990.pdf`. Su título, url, idioma y año vienen de `data/waterislife_corpus/metadatos_extra.json`. Los PDF no se suben a GitHub (están en `.gitignore`) porque pesan mucho y son públicos. Usa solo versiones públicas: la copia que entrega el contador de un Form 990 puede traer datos confidenciales de donantes.
 
 La evidencia de cada dimensión de la rúbrica está en [docs/checklist_gate2_waterislife.md](docs/checklist_gate2_waterislife.md).
 
