@@ -352,6 +352,22 @@ python src/gobernanza.py
 python src/recuperacion.py "Quiero registrar una donación corporativa para mi empresa"
 ```
 
+### Refuerzo antes de FastAPI: reintentos, errores y salida validada
+
+Cuatro arreglos que dejan el servicio listo para exponerlo como API en el Módulo 3:
+
+- **PDF fuera de GitHub:** `.gitignore` ignora `data/waterislife_corpus/*.pdf` y cualquier PDF dentro de `data/` (`data/**/*.pdf`), incluida la copia confidencial del Form 990.
+- **Reintentos en la búsqueda:** `buscar_contexto()` (`src/recuperacion.py`) llama a `similarity_search` dentro de `con_reintento`, porque convertir la pregunta en vector usa la API de embeddings. `src/clients/reintentos.py` ahora también reconoce los 429 y 5xx que los embeddings de Gemini entregan solo como texto (`429 RESOURCE_EXHAUSTED`, `503 UNAVAILABLE`). Una clave inválida no se reintenta.
+- **Errores registrados:** si algo falla dentro de `ejecutar_consulta()` o `resolver_supervision()` (`src/orquestador_gate2.py`), se escribe un evento `error_capturado` en `logs_sistema.jsonl` con el mismo `trace_id` de la consulta, la etapa, el tipo, la categoría y la acción sugerida, sin la pregunta del usuario. Luego el error se relanza. `servicio_rag.py` lo muestra como una línea clara (`ERROR (TimeoutError, categoría red): ...`) y termina con código 1.
+- **Salida validada con Pydantic:** la respuesta pública del servicio pasa por el modelo `RespuestaServicio` (`trace_id`, `thread_id`, `respuesta`, `fuentes`, `estado`, `prompt_version`, `supervision`, `auditoria` y `pendiente`). Un estado inventado o un campo faltante lanzan `ValidationError`. Este modelo será el `response_model` del endpoint de FastAPI.
+
+Windows PowerShell, con el venv activo (las pruebas no usan la API):
+
+```powershell
+python -m pytest tests/test_robustez.py -v
+python servicio_rag.py --simulado --aprobar
+```
+
 ## Estructura de carpetas y archivos
 
 | Archivo o carpeta | Para qué sirve |
@@ -363,7 +379,7 @@ python src/recuperacion.py "Quiero registrar una donación corporativa para mi e
 | `mi_agente.py` | Punto de entrada del agente WATERisLIFE (Bloque 23). |
 | `src/agents/` | Agente, herramientas, aprobación humana, trazas y métricas. |
 | `src/config/ajustes.py` | Lee y valida la configuración del `.env`. |
-| `src/clients/reintentos.py` | Reintentos con espera exponencial ante errores pasajeros de la API. |
+| `src/clients/reintentos.py` | Reintentos con espera exponencial ante errores pasajeros de la API (también los 429/5xx de los embeddings). |
 | `src/logger.py` | Logs JSON con trace_id, datos sensibles ocultos y mapeo de errores (Bloque 31). |
 | `src/seguridad.py` | Filtro anti prompt injection para la pregunta y los fragmentos recuperados (Bloque 31). |
 | `logs_sistema.jsonl` | Eventos del sistema en JSON, uno por línea (Bloque 31). |
@@ -371,10 +387,11 @@ python src/recuperacion.py "Quiero registrar una donación corporativa para mi e
 | `src/gobernanza.py` | Supervisión humana ante consultas sensibles o inciertas e indicadores de riesgo (Bloque 32). |
 | `matriz_riesgos_ia.md` | Matriz de riesgos de IA Generativa con mitigación en código e indicadores (Bloque 32). |
 | `servicio_rag.py` | Punto de entrada del Gate 2: índice, consulta con citas y supervisión humana de punta a punta. |
-| `src/orquestador_gate2.py` | Grafo de LangGraph del servicio con `interrupt()`, `Command(resume=...)` e `InMemorySaver`. |
+| `src/orquestador_gate2.py` | Grafo de LangGraph del servicio con `interrupt()`, `Command(resume=...)` e `InMemorySaver`; registra `error_capturado` y valida la salida con `RespuestaServicio` (Pydantic). |
 | `verificar_entorno.py` | Revisa paquetes, `GEMINI_API_KEY` (sin mostrarla) e índice antes de la corrida final. |
 | `autoevaluacion_gate2.py` | Promedio ponderado de la rúbrica y confirmación de los 4 criterios no compensables. |
 | `tests/test_gate2.py` | Pruebas de los 4 criterios no compensables, sin API. |
+| `tests/test_robustez.py` | Pruebas de los reintentos en la búsqueda, `error_capturado`, la salida Pydantic y los PDF ignorados, sin API. |
 | `docs/checklist_gate2_waterislife.md` | Evidencia de cada dimensión de la rúbrica del Gate 2. |
 | `limites_autonomia_agente.md` | Riesgo de cada herramienta, aprobación humana, revisión de trazas y contingencia. |
 | `trazas_agente.jsonl` | Bitácora de auditoría del agente: una línea JSON por turno. |

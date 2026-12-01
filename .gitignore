@@ -28,3 +28,8 @@ vectorstore/
 
 # Índice del modo simulado de servicio_rag.py (Gate 2), se regenera solo
 vectorstore_simulado/
+
+# Reportes PDF de WATERisLIFE: pesan mucho; se descargan del sitio oficial (ver README)
+data/waterislife_corpus/*.pdf
+# Cualquier PDF dentro de data/ (incluida la copia confidencial del Form 990): nunca se sube
+data/**/*.pdf
