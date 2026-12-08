@@ -77,7 +77,7 @@ def test_respuesta_incluye_citas_y_fuentes(carpeta, embeddings):
                                        store=store, modelo=gemini)
     assert set(resultado) == {"pregunta", "respuesta", "fuentes", "estado"}
     assert resultado["estado"] == "grounded"
-    assert re.search(r"\[doc0\d_[a-z_]+\.md\]", resultado["respuesta"])
+    assert re.search(r"\[[^\[\]]+\.(md|txt|pdf)\]", resultado["respuesta"])
     assert resultado["fuentes"][0]["url"].startswith("https://waterislife.org")
     assert "[fuente: doc0" in gemini.prompts[0] and rec.MENSAJE_SIN_CONTEXTO in gemini.prompts[0]
 

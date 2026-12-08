@@ -73,13 +73,17 @@ def cargar_vectorstore(embeddings: Embeddings | None = None,
 
 
 def buscar_contexto(pregunta: str, k: int = 3, store: Chroma | None = None) -> list[Document]:
-    """Devuelve los k fragmentos más parecidos, con sus metadatos fuente, titulo y url."""
+    """Devuelve los k fragmentos más parecidos, con sus metadatos fuente, titulo y url.
+
+    similarity_search llama a la API de embeddings para convertir la pregunta en vector:
+    por eso va dentro de con_reintento (backoff exponencial ante 429 o fallas 5xx).
+    """
     if not pregunta or not pregunta.strip():
         raise ValueError("La pregunta no puede estar vacía.")
     if k < 1:
         raise ValueError("k debe ser un entero mayor o igual a 1.")
     store = store or cargar_vectorstore()
-    return store.similarity_search(pregunta, k=k)
+    return con_reintento(lambda: store.similarity_search(pregunta, k=k))
 
 
 def construir_prompt_dinamico(pregunta: str, docs: list[Document],

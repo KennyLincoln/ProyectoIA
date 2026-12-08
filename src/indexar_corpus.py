@@ -24,6 +24,7 @@ except ImportError:
 
 import argparse
 import hashlib
+import json
 import logging
 import os
 import re
@@ -31,6 +32,7 @@ import shutil
 import stat
 import time
 from datetime import date
+from functools import lru_cache
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -54,6 +56,11 @@ CHUNK_OVERLAP = 40
 LARGO_MINIMO_CHUNK = 60  # un chunk más corto (por ejemplo, solo un título) no aporta evidencia
 
 EXTENSIONES_EXTRA = (".md", ".txt", ".pdf")
+# Metadatos opcionales de los documentos extra (título, url, idioma, categoría, fecha),
+# útil para los PDF, a los que no se les puede agregar una línea "Fuente:".
+ARCHIVO_METADATOS_EXTRA = "metadatos_extra.json"
+PALABRAS_INGLES = {"the", "and", "of", "to", "in", "our", "with", "for", "water", "community"}
+PALABRAS_ESPANOL = {"el", "la", "de", "que", "en", "los", "las", "con", "para", "agua"}
 # Fecha en que se redactaron los 5 documentos base a partir de waterislife.org (Bloque 24).
 FECHA_CAPTURA_BASE = "2026-11-29"
 
@@ -133,39 +140,70 @@ def cargar_documentos(carpeta: Path = CARPETA_CORPUS) -> list[Document]:
             page_content=limpiar_markdown(ruta.read_text(encoding="utf-8")),
             metadata={"fuente": nombre, **meta},
         ))
+    extra = cargar_metadatos_extra(carpeta)
     for ruta in sorted(Path(carpeta).rglob("*")):
         if ruta.suffix.lower() in EXTENSIONES_EXTRA and ruta.name not in METADATOS:
-            documento = cargar_documento_extra(ruta)
+            documento = cargar_documento_extra(ruta, extra.get(ruta.name, {}))
             if documento is not None:
                 documentos.append(documento)
     return documentos
 
 
-def cargar_documento_extra(ruta: Path) -> Document | None:
-    """Lee un documento agregado por ti. Si trae una línea 'Fuente: https://...', esa es su url."""
+def cargar_metadatos_extra(carpeta: Path = CARPETA_CORPUS) -> dict[str, dict]:
+    """Lee metadatos_extra.json de la carpeta del corpus, si existe: {archivo: {titulo, url, ...}}."""
+    ruta = Path(carpeta) / ARCHIVO_METADATOS_EXTRA
+    if not ruta.exists():
+        return {}
+    return json.loads(ruta.read_text(encoding="utf-8"))
+
+
+def detectar_idioma(texto: str) -> str:
+    """Estimación simple: cuenta palabras frecuentes en inglés y en español."""
+    palabras = re.findall(r"[a-záéíóúñ]+", texto[:5000].lower())
+    ingles = sum(p in PALABRAS_INGLES for p in palabras)
+    espanol = sum(p in PALABRAS_ESPANOL for p in palabras)
+    return "en" if ingles > espanol else "es"
+
+
+@lru_cache(maxsize=32)
+def _texto_pdf(ruta: str, _modificado: float) -> str:
+    """Extrae el texto de un PDF. Se guarda en memoria: leer un PDF grande tarda varios segundos."""
+    from pypdf import PdfReader
+
+    logging.getLogger("pypdf").setLevel(logging.ERROR)  # avisos de fuentes que no afectan el texto
+    return "\n\n".join(pagina.extract_text() or "" for pagina in PdfReader(ruta).pages)
+
+
+def cargar_documento_extra(ruta: Path, meta: dict | None = None) -> Document | None:
+    """Lee un documento agregado por ti.
+
+    La url sale de metadatos_extra.json o, en un .md/.txt, de una línea 'Fuente: https://...'.
+    """
     if ruta.suffix.lower() == ".pdf":
         try:
-            from pypdf import PdfReader
+            texto = _texto_pdf(str(ruta), ruta.stat().st_mtime)
         except ImportError:
             logger.warning("Se omite %s: instala pypdf para leer PDF (pip install pypdf).", ruta.name)
             return None
-        texto = "\n\n".join(pagina.extract_text() or "" for pagina in PdfReader(str(ruta)).pages)
     else:
         texto = ruta.read_text(encoding="utf-8")
     if not texto.strip():
         logger.warning("Se omite %s: no tiene texto legible.", ruta.name)
         return None
+    meta = meta or {}
     url = re.search(r"^Fuente:\s*(https?://\S+)", texto, flags=re.MULTILINE)
     titulo = re.search(r"^#\s+(.+)$", texto, flags=re.MULTILINE)
     return Document(
         page_content=limpiar_markdown(texto),
         metadata={
             "fuente": ruta.name,
-            "titulo": titulo.group(1).strip() if titulo else ruta.stem.replace("_", " "),
-            "url": url.group(1) if url else "",
-            "idioma": "es",
-            "categoria": "reporte" if ruta.suffix.lower() == ".pdf" else "complementario",
-            "fecha": date.fromtimestamp(ruta.stat().st_mtime).isoformat(),
+            "titulo": meta.get("titulo") or (titulo.group(1).strip() if titulo
+                                             else ruta.stem.replace("_", " ")),
+            "url": meta.get("url") or (url.group(1) if url else ""),
+            "idioma": meta.get("idioma") or detectar_idioma(texto),
+            "categoria": meta.get("categoria") or ("reporte" if ruta.suffix.lower() == ".pdf"
+                                                    else "complementario"),
+            "fecha": meta.get("fecha") or date.fromtimestamp(ruta.stat().st_mtime).isoformat(),
         },
     )
 
@@ -249,13 +287,16 @@ def huella_chunk(chunk: Document) -> str:
 
 
 def actualizar_indice(chunks: list[Document], ids: list[str], embeddings: Embeddings,
-                      carpeta: Path = CARPETA_VECTORSTORE) -> dict:
+                      carpeta: Path = CARPETA_VECTORSTORE,
+                      pausa_entre_lotes: float = 65) -> dict:
     """Actualización incremental (Bloque 25): reutiliza el índice y solo toca lo que cambió.
 
     - id nuevo -> se agrega (se calcula su embedding).
     - id existente con otra huella -> se reemplaza.
     - id que ya no existe en el corpus -> se borra.
     - id con la misma huella -> no se toca (no gasta API).
+    Se indexa en lotes de 50 con `pausa_entre_lotes` segundos entre lotes para no superar
+    el límite de la capa gratuita de Gemini. Con embeddings simulados se usa 0 (no hay API).
     Devuelve el estado: indice_creado, indice_actualizado o indice_reutilizado.
     """
     store = Chroma(persist_directory=str(carpeta), embedding_function=embeddings)
@@ -280,7 +321,14 @@ def actualizar_indice(chunks: list[Document], ids: list[str], embeddings: Embedd
     if cambiados or eliminados:
         store.delete(ids=cambiados + eliminados)
     if por_agregar:
-        con_reintento(lambda: store.add_documents(por_agregar, ids=ids_por_agregar))
+        LOTE = 50
+        for i in range(0, len(por_agregar), LOTE):
+            docs_lote = por_agregar[i:i + LOTE]
+            ids_lote = ids_por_agregar[i:i + LOTE]
+            con_reintento(lambda: store.add_documents(docs_lote, ids=ids_lote))
+            print(f"Lote {i // LOTE + 1} indexado ({i + len(docs_lote)}/{len(por_agregar)})")
+            if i + LOTE < len(por_agregar) and pausa_entre_lotes > 0:
+                time.sleep(pausa_entre_lotes)
 
     if not previas:
         estado = "indice_creado"

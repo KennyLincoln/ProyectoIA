@@ -2,6 +2,7 @@
 
 import logging
 import random
+import re
 import time
 from typing import Callable, TypeVar
 
@@ -27,9 +28,21 @@ ERRORES_TRANSITORIOS: tuple[type[BaseException], ...] = (
 )
 
 
+# Los embeddings de Gemini envuelven el error HTTP en GoogleGenerativeAIError, una clase
+# genérica: solo el texto dice si fue un 429 o un 503, por ejemplo
+# "Error embedding content (RESOURCE_EXHAUSTED): 429 RESOURCE_EXHAUSTED ...".
+PATRON_TRANSITORIO = re.compile(
+    r"\b(429|500|502|503|504)\b|resource_exhausted|rate limit|unavailable|deadline_exceeded",
+    re.IGNORECASE,
+)
+
+
 def es_error_transitorio(error: BaseException) -> bool:
     """Indica si vale la pena reintentar (sí ante 429/5xx/red; no ante clave inválida)."""
-    return isinstance(error, ERRORES_TRANSITORIOS)
+    if isinstance(error, ERRORES_TRANSITORIOS):
+        return True
+    # Una clave inválida (400 INVALID_ARGUMENT) no coincide: reintentarla no sirve.
+    return bool(PATRON_TRANSITORIO.search(str(error)))
 
 
 def calcular_espera(intento: int, espera_base: float, espera_maxima: float) -> float:

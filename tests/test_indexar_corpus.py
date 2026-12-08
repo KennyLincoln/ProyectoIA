@@ -123,3 +123,29 @@ def test_actualizacion_incremental_reutiliza_y_solo_toca_lo_que_cambio(tmp_path)
 
     cuarta = ic.actualizar_indice(chunks[:-1], ids[:-1], embeddings, carpeta)
     assert cuarta["eliminados"] == 2 and cuarta["total"] == len(chunks) - 1
+
+
+def test_metadatos_extra_json_asigna_url_e_idioma(tmp_path):
+    """Gate 2: los PDF reciben título y url desde metadatos_extra.json."""
+    import json
+
+    for nombre in ic.METADATOS:
+        (tmp_path / nombre).write_text((ic.CARPETA_CORPUS / nombre).read_text(encoding="utf-8"),
+                                       encoding="utf-8")
+    (tmp_path / "reporte.txt").write_text("Our water projects serve the community.",
+                                          encoding="utf-8")
+    (tmp_path / ic.ARCHIVO_METADATOS_EXTRA).write_text(json.dumps(
+        {"reporte.txt": {"titulo": "Reporte 2024", "url": "https://waterislife.org/impact/"}}),
+        encoding="utf-8")
+    extra = ic.cargar_documentos(tmp_path)[-1]
+    assert extra.metadata["titulo"] == "Reporte 2024"
+    assert extra.metadata["url"] == "https://waterislife.org/impact/"
+    assert extra.metadata["idioma"] == "en"  # detectado: el texto está en inglés
+
+
+def test_archivo_de_metadatos_del_proyecto_es_json_valido():
+    import json
+
+    datos = json.loads((ic.CARPETA_CORPUS / ic.ARCHIVO_METADATOS_EXTRA).read_text(encoding="utf-8"))
+    for meta in datos.values():
+        assert meta["url"].startswith("https://waterislife.org/")

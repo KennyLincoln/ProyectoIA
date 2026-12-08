@@ -1,0 +1,37 @@
+{
+  "2023-impact-report.pdf": {
+    "titulo": "WATERisLIFE Annual Report 2023 (reporte de impacto)",
+    "url": "https://waterislife.org/impact/#impact-report",
+    "idioma": "en",
+    "categoria": "reporte_impacto",
+    "fecha": "2023"
+  },
+  "WATERisLIFE-Annual-Report-2024.pdf": {
+    "titulo": "WATERisLIFE Annual Report 2024",
+    "url": "https://waterislife.org/impact/#impact-report",
+    "idioma": "en",
+    "categoria": "reporte_impacto",
+    "fecha": "2024"
+  },
+  "WATERisLIFE-Annual-Report-2025.pdf": {
+    "titulo": "WATERisLIFE Annual Report 2025",
+    "url": "https://waterislife.org/impact/#impact-report",
+    "idioma": "en",
+    "categoria": "reporte_impacto",
+    "fecha": "2025"
+  },
+  "WATERisLIFE-Global-2023-990.pdf": {
+    "titulo": "Form 990 2023 (declaración pública ante el IRS)",
+    "url": "https://waterislife.org/wp-content/uploads/2025/10/WATERisLIFE-Global-2023-990.pdf",
+    "idioma": "en",
+    "categoria": "finanzas",
+    "fecha": "2023"
+  },
+  "WATERisLIFE-Global-2024-990.pdf": {
+    "titulo": "Form 990 2024 (declaración pública ante el IRS)",
+    "url": "https://waterislife.org/wp-content/uploads/2025/10/WATERisLIFE-Global-2024-990.pdf",
+    "idioma": "en",
+    "categoria": "finanzas",
+    "fecha": "2024"
+  }
+}

@@ -15,6 +15,9 @@ Flujo (cada nodo reutiliza las piezas de los Bloques 24 a 32):
 
 - thread_id identifica la ejecución del grafo (InMemorySaver guarda su estado pausado).
 - trace_id correlaciona todos los eventos JSON de la consulta, incluso después de reanudar.
+- Si algo falla, se registra un evento error_capturado (con su categoría) y el error se relanza.
+- La salida pública se valida con el modelo Pydantic RespuestaServicio (será el response_model
+  del endpoint de FastAPI en el Módulo 3).
 
 Uso (desde la carpeta raíz del proyecto, con el venv activo):
     python src/orquestador_gate2.py              # igual que python servicio_rag.py
@@ -25,7 +28,7 @@ import operator
 import sys
 import time
 import uuid
-from typing import Annotated, Any, TypedDict
+from typing import Annotated, Any, Literal, TypedDict
 
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
@@ -33,13 +36,14 @@ from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
+from pydantic import BaseModel, Field
 
 from clients.reintentos import con_reintento
 from gobernanza import MENSAJE_REVISION, motivos_supervision, supervision_activada
-from logger import fijar_traza, iniciar_traza, log_evento
+from logger import clasificar_error, fijar_traza, iniciar_traza, log_evento
 from prompts import obtener_prompt_sistema
 from recuperacion import (MENSAJE_SIN_CONTEXTO, MODELO_LLM, PRECIO_ENTRADA_1M, PRECIO_SALIDA_1M,
-                          buscar_contexto, citas_en_respuesta, construir_prompt_dinamico,
+                          Fuente, buscar_contexto, citas_en_respuesta, construir_prompt_dinamico,
                           crear_modelo, extraer_fuentes)
 from seguridad import MENSAJE_BLOQUEO, filtrar_fragmentos, sanitizar_entrada
 
@@ -64,6 +68,25 @@ class EstadoConsulta(TypedDict, total=False):
     motivos: list[str]
     supervision: str
     auditoria: Annotated[list[dict], operator.add]  # cada nodo agrega sus eventos
+
+
+class RespuestaServicio(BaseModel):
+    """Salida pública del servicio, validada con Pydantic antes de entregarla.
+
+    Si falta un campo o un valor no está permitido (por ejemplo, un estado inventado),
+    Pydantic lanza ValidationError en vez de devolver datos incompletos.
+    """
+
+    trace_id: str
+    thread_id: str
+    respuesta: str
+    fuentes: list[Fuente] = Field(default_factory=list)
+    estado: Literal["grounded", "insufficient_context", "bloqueado", "pendiente_revision",
+                    "esperando_supervision"]
+    prompt_version: str | None = None
+    supervision: Literal["no_requerida", "desactivada", "pendiente", "aprobada", "rechazada"]
+    auditoria: list[dict[str, Any]] = Field(default_factory=list)
+    pendiente: dict[str, Any] | None = None  # solo cuando estado == "esperando_supervision"
 
 
 class ModeloSimulado:
@@ -217,7 +240,7 @@ def construir_grafo(store: Chroma | None = None, modelo: Any | None = None):
 
 
 def _resultado(app: Any, config: dict, salida: dict) -> dict:
-    """Respuesta pública del servicio: lo que ve el usuario más la traza de auditoría."""
+    """Respuesta pública del servicio, validada con RespuestaServicio y devuelta como dict."""
     estado = app.get_state(config).values
     resultado = {
         "trace_id": estado.get("trace_id"),
@@ -232,7 +255,16 @@ def _resultado(app: Any, config: dict, salida: dict) -> dict:
     if "__interrupt__" in salida:
         resultado["estado"] = "esperando_supervision"
         resultado["pendiente"] = salida["__interrupt__"][0].value
-    return resultado
+    return RespuestaServicio.model_validate(resultado).model_dump()
+
+
+def _registrar_error(error: Exception, etapa: str, thread_id: str,
+                     trace_id: str | None = None) -> None:
+    """Evento error_capturado: tipo, categoría y acción sugerida, sin la pregunta del usuario."""
+    if trace_id:
+        fijar_traza(trace_id)
+    log_evento("ERROR", "error_capturado", etapa=etapa, thread_id=thread_id,
+               **clasificar_error(error))
 
 
 def ejecutar_consulta(app: Any, pregunta: str, k: int = 3) -> tuple[dict, dict]:
@@ -245,16 +277,32 @@ def ejecutar_consulta(app: Any, pregunta: str, k: int = 3) -> tuple[dict, dict]:
         raise ValueError("La pregunta no puede estar vacía.")
     config = {"configurable": {"thread_id": f"gate2-{uuid.uuid4().hex[:8]}"}}
     trace_id = iniciar_traza()
-    salida = app.invoke({"pregunta": pregunta, "k": k, "trace_id": trace_id,
-                         "thread_id": config["configurable"]["thread_id"], "inicio": time.time(),
-                         "fragmentos": [], "auditoria": []}, config=config)
-    return _resultado(app, config, salida), config
+    thread_id = config["configurable"]["thread_id"]
+    try:
+        salida = app.invoke({"pregunta": pregunta, "k": k, "trace_id": trace_id,
+                             "thread_id": thread_id, "inicio": time.time(),
+                             "fragmentos": [], "auditoria": []}, config=config)
+        return _resultado(app, config, salida), config
+    except Exception as error:
+        # Se registra con el mismo trace_id de la consulta y se relanza: quien llama
+        # (servicio_rag.py o, más adelante, FastAPI) decide qué mostrarle al usuario.
+        _registrar_error(error, "ejecutar_consulta", thread_id, trace_id)
+        raise
 
 
 def resolver_supervision(app: Any, config: dict, aprobar: bool) -> dict:
     """Reanuda el grafo pausado con la decisión humana: Command(resume=aprobar)."""
-    salida = app.invoke(Command(resume=bool(aprobar)), config=config)
-    return _resultado(app, config, salida)
+    thread_id = config["configurable"]["thread_id"]
+    try:
+        salida = app.invoke(Command(resume=bool(aprobar)), config=config)
+        return _resultado(app, config, salida)
+    except Exception as error:
+        try:
+            trace_id = app.get_state(config).values.get("trace_id")
+        except Exception:  # si ni siquiera se puede leer el estado, se registra igual
+            trace_id = None
+        _registrar_error(error, "resolver_supervision", thread_id, trace_id)
+        raise
 
 
 def main() -> None:
