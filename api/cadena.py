@@ -23,14 +23,13 @@ class SimpleRetriever:
         consulta = query.lower()
         resultados = []
         for entrada in MANUAL:
-            if any(palabra in consulta for palabras in entrada["palabras"]):
+            if any(palabras in consulta for palabras in entrada["palabras"]):
                 resultados.append(
                     {
                         "page_content": entrada["page_content"],
                         "metadata": {"source": entrada["source"]}
                     }
                 )
-        
         return resultados
 
 #PromptTemplate: Arma la instrucción paso al LLM
@@ -38,7 +37,7 @@ class SimplePromptTemplate:
     def format(self, context: str, question: str) -> str:
         return (
             "Responde solo con el contexto. Si no alcanza, dilo \n"
-            f"Contexto: \n{context}\"
+            f"Contexto: \n{context}\n"
             f"Pregunta: {question}"
         )
 
@@ -47,12 +46,9 @@ class FakeChatModel:
     #Utiliza el método invoca para recibir el prompt
     def invoke(self, prompt: str) -> dict:
         #Divide el contexto y la pregunta
-        _, _, resto = prompt.partition("Contexto:\n")
-        contexto, _, _ = resto.partition("\nPregunta:")
-        lineas = [
-            ln[2:] for ln in contexto.splitlines() if ln[:2] == "- "
-        ]
-
+        _, _, resto = prompt.partition("Contexto:")
+        contexto, _, _ = resto.partition("Pregunta:")
+        lineas = [ln.strip()[2:] for ln in contexto.splitlines() if ln.strip().startswith("- ")]
         respuesta = lineas[0] if lineas else SIN_INFORMACION
 
         return {"content": respuesta}

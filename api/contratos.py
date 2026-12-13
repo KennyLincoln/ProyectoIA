@@ -1,20 +1,20 @@
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 
 #Una Excepción que quiero que se levante cuando algo de mis "contratos" no se cumpla
-class ContratoIncumplido(Expection):
+class ContratoIncumplido(Exception):
     pass
 
 #Versión RELOADED de Fragmento (en el website)
 #Document - RAG
 #page_content, metadata
-class Document(BaseModel):
+class Document(BaseModel): #Lo que me regresa mi Chroma
     model_config = ConfigDict(extra="forbid") #extra="forbid" : Rechazar el dato AL INSTANTE y aviso qué campo sobra y falta
     page_content: str
     metadata: dict[str, str]
 
 #AIMessage - Langchain 
 #content
-class AIMessage(BaseModel):
+class AIMessage(BaseModel): #Esto es lo que me regresa mi consulta al modelo
     model_config = ConfigDict(extra="forbid")
     content: str
 
