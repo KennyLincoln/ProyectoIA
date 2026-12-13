@@ -1,7 +1,8 @@
 # Asistente ONG — Especialización en Desarrollo con IA Generativa (Accenture)
 
-Es una miniaplicación en Python orientada a una ONG genérica de ejemplo,
-una organización sin fines de lucro.
+Repositorio con el material y las actividades de clases del bootcamp.
+El caso de práctica es una miniaplicación en Python para una
+organización sin fines de lucro (ONG genérica de ejemplo).
 
 El objetivo es preparar un asistente que pueda orientar a personas
 interesadas en donar, conocer el impacto de sus aportes y consultar
