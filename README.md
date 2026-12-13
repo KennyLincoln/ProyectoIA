@@ -1,4 +1,4 @@
-# Asistente ONG — Especialización en Desarrollo con IA Generativa (Accenture)
+# Especialización en Desarrollo con IA Generativa (Accenture)
 
 Repositorio con el material y las actividades de clases del bootcamp.
 El caso de práctica es una miniaplicación en Python para una
