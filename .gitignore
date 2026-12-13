@@ -19,3 +19,8 @@ Thumbs.db
 
 # Logs
 *.log
+# Indices y documentos locales (no se suben)
+vectorstore/
+vectorstore_simulado/
+*.pdf
+.pytest_cache/
